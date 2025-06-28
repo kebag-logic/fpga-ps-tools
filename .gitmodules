@@ -1,0 +1,9 @@
+[submodule "bsp/rootfs"]
+	path = bsp/rootfs
+	url = https://gitlab.com/buildroot.org/buildroot.git
+[submodule "bsp/device-tree-xlnx"]
+	path = bsp/device-tree-xlnx
+	url = https://github.com/Xilinx/device-tree-xlnx.git
+[submodule "bsp/embeddedsw"]
+	path = bsp/embeddedsw
+	url = https://github.com/Xilinx/embeddedsw.git
