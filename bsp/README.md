@@ -1,0 +1,84 @@
+# BSP
+
+The BSP (Board support package) holds all the necessary software to run and
+executed the final application. 
+
+The components are, for a non-secured boot, for a Zynq-7000:
+
+* [FSBL](https://github.com/Xilinx/embeddedsw.git)
+* [Device Tree Generator](https://github.com/Xilinx/device-tree-xlnx.git)
+* [UBoot](https://source.denx.de/u-boot/u-boot)
+* [Linux kernel](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/)
+* [Buildroot as a rootfs builder](https://gitlab.com/buildroot.org/buildroot/)
+
+
+# External info
+
+## BIF
+
+ * [BIF File attributes](https://docs.amd.com/r/en-US/ug821-zynq-7000-swdev/BIF-File-Attributes)
+
+## JTAG booting
+
+ * [Xilinx Virtual Cable](https://docs.amd.com/r/en-US/pg213-pcie4-ultrascale-plus/Using-the-Xilinx-Virtual-Cable-to-Debug)
+ * [JTAG boot](), Good starting up resource but does not work as wanted.
+
+
+# FSBL
+## Generate
+
+To generate the FSBL, it is need to generate a XSA hardware file from Vivado (TODO TCL commands)
+//TODO
+
+## Deploy
+
+### SD CARD
+
+### FLASH
+
+### JTAG Over XVC
+
+Start the XVCI tool on the otheride. If you have a raspberry follow the following [repo](https://github.com/kebag-logic/xvcpi).
+
+*Ensure before all that the two switch on "SW1 Boot Mode selection" are set to OFF.* Then powercycle.
+
+To start over JTAG, the [XST](https://xilinx-wiki.atlassian.net/wiki/spaces/A/pages/18841693/HSI+debugging+and+optimization+techniques)
+ tool is necessary over the XCST
+
+```bash
+$ source <path_to_vivado>/setting64.sh
+```
+
+```bash
+xsct% connect -xvc-url 192.168.50.230:2542
+```
+
+```bash
+xsct% targets
+  1  APU                                                                                                                                                                                     
+     2  ARM Cortex-A9 MPCore #0 (Running)
+     3  ARM Cortex-A9 MPCore #1 (Running)
+  4  xc7z020
+```
+
+```bash
+ xsct% target 2
+```
+
+Note, if you have different JTAG chain arrangement, use --filter to get right device.
+Then restart the whole APU:
+
+```bash
+xsct% rst -system -stop
+```
+
+Then load the firmare you want to load, for now the fsbl.elf
+
+```bash
+ xsct% dow fsbl.elf
+```
+Start the the device
+
+```bash
+ xsct% con
+```

@@ -1,0 +1,4 @@
+fsbl_only_image:
+{
+        [bootloader]fsbl.elf
+}
