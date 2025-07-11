@@ -1,0 +1,8 @@
+connect -xvc-url XVC_SERVER_ADDRESS:2542
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
+rst -system -stop
+dow bsp/boards/fsbl.elf
+con
+exec sleep 3
+stop
+dow bsp/uboot/u-boot
