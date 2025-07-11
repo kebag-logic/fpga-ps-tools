@@ -7,3 +7,6 @@
 [submodule "bsp/embeddedsw"]
 	path = bsp/embeddedsw
 	url = https://github.com/Xilinx/embeddedsw.git
+[submodule "bsp/uboot"]
+	path = bsp/uboot
+	url = https://github.com/u-boot/u-boot.git
