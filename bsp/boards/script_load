@@ -1,0 +1,8 @@
+connect -xvc-url 192.168.50.230:2542
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
+rst -system -stop
+dow /home/alex/prjs/ames/fpga/soft/bsp/boards/fsbl.elf
+con
+exec sleep 3
+stop
+dow /home/alex/prjs/ames/fpga/soft/bsp/uboot/u-boot
