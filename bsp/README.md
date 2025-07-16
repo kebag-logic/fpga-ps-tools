@@ -24,10 +24,21 @@ The components are, for a non-secured boot, for a Zynq-7000:
  * [JTAG boot](), Good starting up resource but does not work as wanted.
 
 
+# Dependencies
+
+The needed software to have a fully deployed solution (fsbl, uboot, linux),
+are listed below:
+
+ * arm-none-eabi-gcc, Toolchain
+ * arm-linux-gnueabihf-gcc, Toolchain
+ * uboot-utils, Package available both on arch and ubuntu
+
 # FSBL
 ## Generate
 
-To generate the FSBL, it is need to generate a XSA hardware file from Vivado (TODO TCL commands)
+To generate the FSBL, it is need to generate a XSA hardware file from Vivado
+(TODO TCL commands)
+
 //TODO
 
 ## Deploy
@@ -38,9 +49,11 @@ To generate the FSBL, it is need to generate a XSA hardware file from Vivado (TO
 
 ### JTAG Over XVC
 
-Start the XVCI tool on the otheride. If you have a raspberry follow the following [repo](https://github.com/kebag-logic/xvcpi).
+Start the XVCI tool on the otheride. If you have a raspberry follow the
+following [repo](https://github.com/kebag-logic/xvcpi).
 
-*Ensure before all that the two switch on "SW1 Boot Mode selection" are set to OFF.* Then powercycle.
+*Ensure before all that the two switch on "SW1 Boot Mode selection" are set 
+to OFF.* Then powercycle.
 
 To start over JTAG, the [XST](https://xilinx-wiki.atlassian.net/wiki/spaces/A/pages/18841693/HSI+debugging+and+optimization+techniques)
  tool is necessary over the XCST
@@ -65,8 +78,8 @@ xsct% targets
  xsct% target 2
 ```
 
-Note, if you have different JTAG chain arrangement, use --filter to get right device.
-Then restart the whole APU:
+Note, if you have different JTAG chain arrangement, use --filter to get right 
+device. Then restart the whole APU:
 
 ```bash
 xsct% rst -system -stop
@@ -81,4 +94,17 @@ Start the the device
 
 ```bash
  xsct% con
+```
+
+### Over TFTP
+
+Have a TFTP server ready, and copy the uImage into tfpt folder.
+Then, in uboot, the manual commands to load the firmware are:
+(TODO move it into a script)
+
+```bash
+Borek > setenv serverip 192.168.xxx.yyy # <server_ip_of_your_tftp_server>
+Borek > setenv ipaddr 192.168.xxx.zzz #  <ip_of_the_system>
+Borek > tftpboot 0x3000000 uImage
+Borek > bootm 0x3000000 - 0x2a00000
 ```

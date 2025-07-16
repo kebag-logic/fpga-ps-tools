@@ -10,3 +10,6 @@
 [submodule "bsp/uboot"]
 	path = bsp/uboot
 	url = https://github.com/kebag-logic/u-boot.git
+[submodule "bsp/linux"]
+	path = bsp/linux
+	url = https://github.com/gregkh/linux.git
