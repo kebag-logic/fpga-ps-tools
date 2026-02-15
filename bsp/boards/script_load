@@ -1,8 +1,16 @@
 connect -xvc-url 192.168.50.230:2542
+targets
 targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
 rst -system -stop
 dow /home/alex/prjs/ames/fpga/soft/bsp/boards/fsbl.elf
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #1"}
+rst -processor
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
 con
 exec sleep 3
 stop
+dow -data zynq-myir.dtb 0x2a00000
+#dow -data Image 0x3000000
+
 dow /home/alex/prjs/ames/fpga/soft/bsp/uboot/u-boot
+con

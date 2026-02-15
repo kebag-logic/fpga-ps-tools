@@ -62,13 +62,15 @@ To start over JTAG, the [XST](https://xilinx-wiki.atlassian.net/wiki/spaces/A/pa
 $ source <path_to_vivado>/setting64.sh
 ```
 
+Adjust the IP address to where is located to your xvc-url, could be locally
+
 ```bash
 xsct% connect -xvc-url 192.168.50.230:2542
 ```
 
 ```bash
 xsct% targets
-  1  APU                                                                                                                                                                                     
+  1  APU
      2  ARM Cortex-A9 MPCore #0 (Running)
      3  ARM Cortex-A9 MPCore #1 (Running)
   4  xc7z020
@@ -78,7 +80,7 @@ xsct% targets
  xsct% target 2
 ```
 
-Note, if you have different JTAG chain arrangement, use --filter to get right 
+Note, if you have different JTAG chain arrangement, use --filter to get right
 device. Then restart the whole APU:
 
 ```bash
