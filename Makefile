@@ -1,3 +1,4 @@
+all: bsp
 
-
-all: docker-create docker-start
+bsp:
+	@make -C bsp/
