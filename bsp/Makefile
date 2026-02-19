@@ -1,10 +1,12 @@
+# T
+
 include board_info.mk
 include components.mk
 include toolchain.mk
 
-all: fsbl bootloader kernel rootfs
+all: fsbl uboot kernel rootfs
 
-.PHONY: xsa fsbl bootloader kernel rootfs
+.PHONY: xsa fsbl uboot kernel rootfs
 
 ### Handling of the XSA, extracting it in a folder tha make sense
 
@@ -34,45 +36,52 @@ fsbl_clean_compilation:
 	make -C $(FSBL_PATH)/src BOARD=$(BOARD_NAME) CC=$(FSBL_CC) clean
 fsbl: xsa fsbl_build
 
-### Building of the second stage boot loader (UBOOT)
-bootloader:
-	cp $(BOARD_FOLDER_FSBL_BSP)/$(BOARD_NAME)/uboot.defconfig $(UBOOT_PATH)/.config
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)
+### Building of the second stage bootloader: UBOOT
+uboot_copy_defconfig:
+	cp $(BOARD_FOLDER_PATH)/$(BOARD_NAME)/uboot.defconfig $(UBOOT_PATH)/configs/$(BOARD_NAME)_defconfig
+uboot_delete_defconfig: $(UBOOT_PATH)/configs/$(BOARD_NAME)_defconfig
+	@rm -r $<
+uboot_configure: uboot_copy_defconfig
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_UBOOT)  make -C $(UBOOT_PATH) $(BOARD_NAME)_defconfig
+uboot_build: uboot_configure
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_UBOOT)  make -C $(UBOOT_PATH) -j$(nproc)
+uboot_clean_build:
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_UBOOT)  make -C $(UBOOT_PATH) clean
+uboot: uboot_build
+	echo "Kernel Compilation done in > $(UBOOT_PATH)/"
+uboot_clean_all: uboot_clean_all uboot_delete_defconfig
 
 ### Building of the Linux kernel
-kernel:
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX) make -C $(KERNEL_PATH) uImage dtbs
-### Building of the rootfs
-kernel_copy_defconfig: $(KERNEL_PATH)/arch/arm/configs/$(BOARD_NAME)_defconfig
+kernel_copy_defconfig:
 	cp $(BOARD_FOLDER_PATH)/$(BOARD_NAME)/linux.defconfig $(KERNEL_PATH)/arch/arm/configs/$(BOARD_NAME)_defconfig
 kernel_delete_defconfig: $(KERNEL_PATH)/arch/arm/configs/$(BOARD_NAME)_defconfig
 	@rm -r $<
 kernel_configure: kernel_copy_defconfig
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(KERNEL_PATH) $(BOARD_NAME)_defconfig
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(KERNEL_PATH) $(BOARD_NAME)_defconfig
 kernel_build: kernel_configure
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(KERNEL_PATH) zImage Image dtbs -j$(nproc)
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(KERNEL_PATH) zImage Image dtbs -j$(nproc)
 kernel_clean_build:
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(KERNEL_PATH) clean
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(KERNEL_PATH) clean
 kernel: kernel_build
 	echo "Kernel Compilation done in > $(KERNEL_PATH)/arch/arm/boot/"
 kernel_clean_all: kernel_clean_all kernel_delete_defconfig
 
 ### Building of the rootfs
-rootfs_copy_defconfig: $(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig
+rootfs_copy_defconfig:
 	@cp $(BOARD_FOLDER_PATH)/$(BOARD_NAME)/rootfs.defconfig $(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig
 rootfs_delete_defconfig: $(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig
 	@rm -r $<
 rootfs_configure: rootfs_copy_defconfig
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(ROOTFS_PATH) $(BOARD_NAME)_defconfig
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH) $(BOARD_NAME)_defconfig
 rootfs_build: rootfs_configure
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(ROOTFS_PATH)
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH)
 rootfs_clean_build:
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_LINUX)  make -C $(ROOTFS_PATH) clean
+	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH) clean
 rootfs: rootfs_build
 	echo "Compilation Done output in the folder > $(ROOTFS_PATH)/output/images/"
 rootfs_clean_all: rootfs_clean_all rootfs_delete_defconfig
 
 
 clean: fsbl_clean_compilation xsa_clean
-mrproper: fsbl_clean_compilation xsa_clean_all rootfs_clean_all
+mrproper: fsbl_clean_compilation xsa_clean_all rootfs_clean_all uboot_clean_all
 
