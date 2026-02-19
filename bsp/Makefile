@@ -73,11 +73,11 @@ rootfs_copy_defconfig:
 rootfs_delete_defconfig: $(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig
 	@rm -r $<
 rootfs_configure: rootfs_copy_defconfig
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH) $(BOARD_NAME)_defconfig
+	make -C $(ROOTFS_PATH) $(BOARD_NAME)_defconfig
 rootfs_build: rootfs_configure
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH)
+	make -C $(ROOTFS_PATH)
 rootfs_clean_build:
-	ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE_KERNEL)  make -C $(ROOTFS_PATH) clean
+	make -C $(ROOTFS_PATH) clean
 rootfs: rootfs_build
 	echo "Compilation Done output in the folder > $(ROOTFS_PATH)/output/images/"
 rootfs_clean_all: rootfs_clean_all rootfs_delete_defconfig
