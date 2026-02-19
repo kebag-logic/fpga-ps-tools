@@ -29,12 +29,30 @@ The components are, for a non-secured boot, for a Zynq-7000:
 The needed software to have a fully deployed solution (fsbl, uboot, linux),
 are listed below:
 
- * arm-none-eabi-gcc, Toolchain
- * arm-linux-gnueabihf-gcc, Toolchain
+ * arm-none-eabi-gcc, Toolchain for the FSBL
+ * arm-linux-gnueabihf-gcc, Toolchain for linux/uboot
+ * unzip
  * uboot-utils, Package available both on arch and ubuntu
 
-# FSBL
-## Generate
+# Building the whole system
+
+## Compilation
+
+ To compile the components (fsbl/uboot/dtb/linux) the bsp folder needs to be provided with:
+
+ * A components.mk, a file providing path to the aforementioned components
+ * A board_info.mk, a symbolinc link to a board description and XSA path
+ * A toolchain.mk, a file describing the path to gcc compilers needed
+
+To run everything first extrac
+```bash
+    make
+```
+This will build all the element necessary. 
+
+By default it will use all the Core CPU you have.
+
+## Generate XSA for FSBL
 
 To generate the FSBL, it is need to generate a XSA hardware file from Vivado
 (TODO TCL commands)
@@ -52,7 +70,7 @@ To generate the FSBL, it is need to generate a XSA hardware file from Vivado
 Start the XVCI tool on the otheride. If you have a raspberry follow the
 following [repo](https://github.com/kebag-logic/xvcpi).
 
-*Ensure before all that the two switch on "SW1 Boot Mode selection" are set 
+*Ensure before all that the two switch on "SW1 Boot Mode selection" are set
 to OFF.* Then powercycle.
 
 To start over JTAG, the [XST](https://xilinx-wiki.atlassian.net/wiki/spaces/A/pages/18841693/HSI+debugging+and+optimization+techniques)
@@ -110,3 +128,4 @@ Borek > setenv ipaddr 192.168.xxx.zzz #  <ip_of_the_system>
 Borek > tftpboot 0x3000000 uImage
 Borek > bootm 0x3000000 - 0x2a00000
 ```
+
