@@ -47,12 +47,6 @@
             }
         }
     ],
-    "files": [
-        {
-            "name": "milan_test_bring_up.bit",
-            "type": "FULL_BIT"
-        }
-    ],
     "vendor": "xilinx",
     "description": "Vivado generated Hardware Platform",
     "uniqueName": "xilinx:::0.0",
@@ -70,7 +64,7 @@
     "generatedChangeList": "6140274",
     "generatedIpChangeList": "6138677",
     "generatedSharedDataChangeList": "6139179",
-    "generatedTimestamp": "Sun Jun 29 09:36:23 2025",
+    "generatedTimestamp": "Tue Feb 17 20:53:50 2026",
     "idCode": "03727093"
 }
 

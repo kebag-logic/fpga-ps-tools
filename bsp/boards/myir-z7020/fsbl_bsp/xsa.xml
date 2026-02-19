@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Root VersionMajor="1" VersionMinor="15">
-  <GenAppInfo Name="Vivado" Version="2025.1" CL="6140274" TimeStamp="Sun Jun 29 09:36:23 2025"/>
+  <GenAppInfo Name="Vivado" Version="2025.1" CL="6140274" TimeStamp="Tue Feb 17 20:53:50 2026"/>
   <DSA Vendor="xilinx" BoardId="" Name="" VersionMajor="0" VersionMinor="0" Description="Vivado generated Hardware Platform" FeatureRomTimestamp="0" DcpLogicFunctionStripped="false" DcpEncrypt="false" Unified="true" Fixed="true" DefaultOutputType="hw_export">
     <Build UsesPR="false" PlatformState="pre_synth" AcceleratorBinaryContent="bitstream" ValidBinaryContentValues="dcp,bitstream" TopModuleName="design_1_wrapper"/>
     <Board Name="" Vendor="" Part="">
@@ -15,8 +15,6 @@
         <Core Name="OCL_REGION_0" Type="clc_region" ComputeUnits="16"/>
       </Device>
     </Devices>
-    <Files>
-      <File Type="FULL_BIT" Name="milan_test_bring_up.bit"/>
-    </Files>
+    <Files/>
   </DSA>
 </Root>
