@@ -1,0 +1,6 @@
+CROSS_COMPILE_FSBL=arm-none-eabi
+FSBL_CC=$(CROSS_COMPILE_FSBL)-gcc
+FSBL_LD=$(CROSS_COMPILE_FSBL)-ld
+
+CROSS_COMPILE_LINUX=arm-linux-gnueabihf-
+CROSS_COMPILE_UBOOT=arm-linux-gnueabihf-
