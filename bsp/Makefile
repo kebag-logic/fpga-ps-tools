@@ -34,6 +34,7 @@ xsa_force: xsa_clean_stamp xsa
 fsbl_build: .fsbl_build_stamp
 fsbl_clean_compilation:
 	make -C $(FSBL_PATH)/src BOARD=$(BOARD_NAME) CC=$(FSBL_CC) clean
+	@rm .fsbl_build_stamp
 fsbl: xsa fsbl_build
 
 ### Building of the second stage bootloader: UBOOT
@@ -82,6 +83,6 @@ rootfs: rootfs_build
 rootfs_clean_all: rootfs_clean_all rootfs_delete_defconfig
 
 
-clean: fsbl_clean_compilation xsa_clean
+clean: fsbl_clean_compilation xsa_clean_all rootfs_clean_build uboot_clean_build kernel_clean_build
 mrproper: fsbl_clean_compilation xsa_clean_all rootfs_clean_all uboot_clean_all
 
