@@ -43,7 +43,6 @@ A hardware export file (`.xsa`) must be provided to tailor the FSBL to your spec
 ```tcl
 # Run within Vivado Tcl Console
 write_hw_platform -fixed -force -include_bit -file ./hardware_description.xsa
-
 ```
 
 ### 2. Compilation
@@ -58,7 +57,6 @@ Run the build using all available cores:
 
 ```bash
 make
-
 ```
 
 ## Deployment
@@ -78,7 +76,6 @@ The SD card must use an **MBR** partition table.
 ```bash
 sudo tar -xf rootfs/output/images/rootfs.tar -C /media/$USER/ext4_partition/
 sync
-
 ```
 
 ### JTAG Booting (Preferred for Debugging)
@@ -91,7 +88,6 @@ Ensure **SW1 Boot Mode** selection switches are set to **OFF** (JTAG Mode).
 source <path_to_vivado>/settings64.sh
 xsct
 xsct% connect -xvc-url <target_ip>:2542
-
 ```
 
 In the case a external computer is used, provide its happy as the **<target_ip>**.
@@ -110,7 +106,6 @@ To persist the system in Flash, package your components into a `BOOT.BIN` using 
 
 ```bash
 xsct% program_flash -f BOOT.BIN -offset 0 -flash_type qspi-x4-single -fsbl fsbl.elf
-
 ```
 
 *Note: This is currently not supported*
@@ -125,5 +120,4 @@ Borek > setenv ipaddr 192.168.1.50     # Target IP
 Borek > tftpboot 0x3000000 uImage
 Borek > tftpboot 0x2A00000 system.dtb
 Borek > bootm 0x3000000 - 0x2A00000
-
 ```
