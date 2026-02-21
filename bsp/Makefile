@@ -7,6 +7,10 @@ BOARD_SPECS    := $(BOARD_FOLDER_PATH)/$(BOARD_NAME)
 FSBL_MISC_PATH := $(FSBL_PATH)/misc
 FSBL_SRC_PATH  := $(FSBL_PATH)/src
 
+SD_BOOT_DEV    ?= /media/$(USER)/BOOT
+SD_ROOTFS_DEV  ?= /media/$(USER)/rootfs
+DEPLOY_DIR     ?= $(PWD)/deploy_output
+
 # Common export for sub-makes
 export ARCH ?= arm
 # Default to 1 job if nproc isn't available
@@ -69,6 +73,35 @@ $(eval $(call DEFINE_COMPONENT,kernel,$(KERNEL_PATH),$(BOARD_FOLDER_PATH)/$(BOAR
 
 # ROOTFS (Assuming Buildroot style, CROSS_COMPILE often handled internally by .config)
 $(eval $(call DEFINE_COMPONENT,rootfs,$(ROOTFS_PATH),$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/rootfs.defconfig,$(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig,""))
+
+# --- Deploying Rules / For now it has not be tested  ---
+
+# Create a local folder with all necessary files for easy backup/sharing
+deploy: fsbl uboot kernel rootfs
+	@echo "Collecting images into $(DEPLOY_DIR)..."
+	@mkdir -p $(DEPLOY_DIR)
+	@cp $(UBOOT_PATH)/u-boot.img $(DEPLOY_DIR)/ 2>/dev/null || cp $(UBOOT_PATH)/u-boot.bin $(DEPLOY_DIR)/
+	@cp $(KERNEL_PATH)/arch/arm/boot/zImage $(DEPLOY_DIR)/
+	@cp $(KERNEL_PATH)/arch/arm/boot/dts/*.dtb $(DEPLOY_DIR)/ 2>/dev/null || echo "No DTB found"
+	@cp $(ROOTFS_PATH)/output/images/rootfs.tar $(DEPLOY_DIR)/ 2>/dev/null || echo "No rootfs tarball found"
+	@echo "Local deployment folder ready."
+
+# Direct Flash to SD Card
+deploy_sd: deploy
+	@if [ ! -d "$(SD_BOOT_DEV)" ]; then echo "Error: SD Boot partition not found at $(SD_BOOT_DEV)"; exit 1; fi
+	@echo "Copying Boot files to $(SD_BOOT_DEV)..."
+	cp $(DEPLOY_DIR)/zImage $(SD_BOOT_DEV)/
+	cp $(DEPLOY_DIR)/*.dtb $(SD_BOOT_DEV)/
+	# If you use U-Boot's boot.scr, add that here too
+	@sync
+	@echo "Boot partition updated."
+
+	@if [ -d "$(SD_ROOTFS_DEV)" ] && [ -f "$(DEPLOY_DIR)/rootfs.tar" ]; then \
+		echo "Extracting RootFS to $(SD_ROOTFS_DEV) (Requires sudo)..."; \
+		sudo tar -xf $(DEPLOY_DIR)/rootfs.tar -C $(SD_ROOTFS_DEV); \
+		sync; \
+		echo "RootFS updated."; \
+	fi
 
 # --- Global Clean Rules ---
 
