@@ -36,6 +36,10 @@ are listed below:
 
 # Building the whole system
 
+## XSA file generation
+
+The XSA file has to be provided, to have a working FSBL.
+
 ## Compilation
 
  To compile the components (fsbl/uboot/dtb/linux) the bsp folder needs to be provided with:
@@ -44,9 +48,9 @@ are listed below:
  * A board_info.mk, a symbolinc link to a board description and XSA path
  * A toolchain.mk, a file describing the path to gcc compilers needed
 
-To run everything first extrac
+To run everything type:
 ```bash
-    make
+make
 ```
 This will build all the element necessary. 
 
@@ -54,21 +58,34 @@ By default it will use all the Core CPU you have.
 
 ## Generate XSA for FSBL
 
-To generate the FSBL, it is need to generate a XSA hardware file from Vivado
-(TODO TCL commands)
+To generate the FSBL, it is need to generate a XSA hardware file from Vivado.
 
-//TODO
+(TODO TCL commands)
 
 ## Deploy
 
-### SD CARD
+### SD CARD for the rootfs
+
+For the sd card, the you need to deploy the bsp on an ext4 partition.
+Use the tool of your choice to create 2 partitions, on a MBR format.
+
+ * First one FAT32 bootable, but not used for now... (using jtag to boot)
+ * Second ext4
+
+Extract the necessary the file located in rootfs/output/images/rootfs.tar 
+into the second partition.
 
 ### FLASH
 
-### JTAG Over XVC
+TODO
 
-Start the XVCI tool on the otheride. If you have a raspberry follow the
+### JTAG (Prefered way\)
+#### JTAG Over XVC 
+
+Start the XVCI tool on the computer of your choice. If you have a raspberry follow the
 following [repo](https://github.com/kebag-logic/xvcpi).
+
+If you do things locally, just start the local *hw_server* from vivado or standalone.
 
 *Ensure before all that the two switch on "SW1 Boot Mode selection" are set
 to OFF.* Then powercycle.
@@ -80,11 +97,16 @@ To start over JTAG, the [XST](https://xilinx-wiki.atlassian.net/wiki/spaces/A/pa
 $ source <path_to_vivado>/setting64.sh
 ```
 
-Adjust the IP address to where is located to your xvc-url, could be locally
+Adjust the IP address to where is located to your xvc-url, could be locally if using the hw_server
+
+##### Step 1
 
 ```bash
-xsct% connect -xvc-url XVC_SERVER_ADDRESS:2542
+xsct% connect -xvc-url xxx.xxx.xxx.xxx:2542
 ```
+
+
+##### Step 2 (optional to start the FPGA)
 
 ```bash
 xsct% targets
@@ -94,27 +116,86 @@ xsct% targets
   4  xc7z020
 ```
 
+##### Step 3 (optional to start the FPGA)
+
+```bash
+ xsct% target 4
+```
+
+*Note, if you have different JTAG chain arrangement, use --filter to get right
+device.*
+
+##### Step 4 (optional to start the FPGA)
+
+
+```bash
+ xsct% fpga <bistream>
+```
+
+##### Step5 (optional to start the FPGA)
+
+Verify the step 8 was executed by checking the status
+
+```bash
+ xsct% fpga  -status
+```
+
+##### Step 6
+
+```bash
+xsct% targets
+  1  APU
+     2  ARM Cortex-A9 MPCore #0 (Running)
+     3  ARM Cortex-A9 MPCore #1 (Running)
+  4  xc7z020
+```
+
+##### Step 7
+
 ```bash
  xsct% target 2
 ```
 
-Note, if you have different JTAG chain arrangement, use --filter to get right
-device. Then restart the whole APU:
+*Note, if you have different JTAG chain arrangement, use --filter to get right
+device.*
+
+##### Step 8
+
+Then restart the whole APU:
 
 ```bash
 xsct% rst -system -stop
 ```
 
-Then load the firmare you want to load, for now the fsbl.elf
+##### Step 9
+
+Then load the firmware you want to load, for now the fsbl.elf
 
 ```bash
  xsct% dow fsbl.elf
 ```
+
+#### Step 10
+
+And come back to the 
+
+```bash
+ xsct% target 2
+```
+
+##### Step 11
+
 Start the the device
 
 ```bash
  xsct% con
 ```
+
+*Notes:*
+
+1. More information can be found at the [UG908](https://docs.amd.com/r/en-US/ug908-vivado-programming-debugging/Remote-Debugging-in-Vivado)
+user guid from Xilinx.
+2. A script was created to load the firmware (without the bistream) located under [board/script_load](boards/script_load)
 
 ### Over TFTP
 
@@ -128,4 +209,3 @@ Borek > setenv ipaddr 192.168.xxx.zzz #  <ip_of_the_system>
 Borek > tftpboot 0x3000000 uImage
 Borek > bootm 0x3000000 - 0x2a00000
 ```
-
