@@ -33,7 +33,7 @@ xsa: .xsa_stamp
 
 xsa_clean:
 	rm -rf .xsa_stamp $(BOARD_FOLDER_FSBL_BSP)
-	rm -f $(FSBL_MISC_PATH)/$(BOARD_NAMEu
+	rm -f $(FSBL_MISC_PATH)/$(BOARD_NAME)
 
 # --- FSBL ---
 .fsbl_build_stamp: .xsa_stamp
