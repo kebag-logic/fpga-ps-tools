@@ -1,4 +1,3 @@
-
 include board_info.mk
 include components.mk
 include toolchain.mk
@@ -8,6 +7,10 @@ all: fsbl uboot kernel rootfs
 .PHONY: xsa fsbl uboot kernel rootfs
 
 BOARD_SPECS:=$(BOARD_FOLDER_PATH)/$(BOARD_NAME)
+# FSBL
+FSBL_MISC_PATH:=$(FSBL_PATH)/misc
+FSBL_SRC_PATH:=$(FSBL_PATH)/src
+
 # UBOOT defines
 UBOOT_BOARD_CONFIG_PATH:=$(BOARD_SPECS)/uboot.defconfig
 UBOOT_CONFIG_PATH:=$(UBOOT_PATH)/configs/$(BOARD_NAME)_defconfig
@@ -21,17 +24,17 @@ ROOTFS_BOARD_CONFIG_PATH:=$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/rootfs.defconfig
 ROOTFS_CONFIG_PATH:=$(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig
 
 
-
 ### Handling of the XSA, extracting it in a folder tha make sense
 .xsa_stamp:
 	echo "extracting $(BOARD_XSD_PATH) to $(BOARD_FOLDER_FSBL_BSP)"
 	@unzip -oq $(BOARD_XSD_PATH) -d $(BOARD_FOLDER_FSBL_BSP)
-	@cp $(BOARD_FOLDER_FSBL_BSP_BASE)/* $(BOARD_FOLDER_FSBL_BSP)
-	@ln -sf $(PWD)/$(BOARD_FOLDER_FSBL_BSP) embeddedsw/lib/sw_apps/zynq_fsbl/misc/$(BOARD_NAME)
+	echo "copying $(BOARD_FOLDER_FSBL_BSP) to $(BOARD_FOLDER_FSBL_BSP)"
+	cp -v $(BOARD_FOLDER_FSBL_BSP_BASE)/* $(BOARD_FOLDER_FSBL_BSP)
+	@ln -sf $(PWD)/$(BOARD_FOLDER_FSBL_BSP) $(FSBL_MISC_PATH)/$(BOARD_NAME)
 	@touch $@
 xsa_clean_stamp: .xsa_stamp
 	@rm -rf $<
-xsa_clean_symbolic_link: embeddedsw/lib/sw_apps/zynq_fsbl/misc/$(BOARD_NAME)
+xsa_clean_symbolic_link: $(FSBL_SRC_PATH)/$(BOARD_NAME)
 	@rm -rf $<
 xsa_clean_fsbl_bsp: $(BOARD_FOLDER_FSBL_BSP)
 	@rm -rf $<
@@ -48,7 +51,7 @@ xsa_force: xsa_clean_stamp xsa
 fsbl_build: .fsbl_build_stamp
 fsbl_clean_compilation:
 	make -C $(FSBL_PATH)/src BOARD=$(BOARD_NAME) CC=$(FSBL_CC) clean
-	@rm .fsbl_build_stamp
+	@rm -f .fsbl_build_stamp
 fsbl: xsa fsbl_build
 
 ### Building of the second stage bootloader: UBOOT
