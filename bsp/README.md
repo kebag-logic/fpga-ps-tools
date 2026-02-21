@@ -33,6 +33,7 @@ The following toolchains and utilities are required on your host machine:
 * **FSBL Toolchain:** `arm-none-eabi-gcc` (Bare-metal)
 * **Linux/U-Boot Toolchain:** `arm-linux-gnueabihf-gcc` (Glibc/Musl)
 * **Utilities:** `unzip`, `make`, `dtc` (Device Tree Compiler), `uboot-tools` (for `mkimage`)
+* **Others**: `bison`, `flex`, `gcc`, `libssl`, 'libgnutls`
 
 ## Building the System
 
