@@ -100,7 +100,7 @@ Otherwise, just plainly use the localhost, 127.0.0.1, IP address.
 3. **Load FSBL:** `dow fsbl.elf; con` (Wait for DDR initialization)
 4. **Load U-Boot:** `stop; dow u-boot.elf; con`
 
-### QSPI Flash Programming
+### QSPI Flash Programming (No tested)
 
 To persist the system in Flash, package your components into a `BOOT.BIN` using a `.bif` file:
 

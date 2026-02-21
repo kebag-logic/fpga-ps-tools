@@ -17,6 +17,8 @@ The BSP contains all the components to deploy on a Zynq target:
  * A [boards](bsp/boards) specific folder containing board specifics
  * A [Makefile](bsp/Makefile) that would be use to generate all the components
 
+More information available in the [bsp's README.md](bsp/README.md)
+
 # Tool
 
 For now, this is a *work-in-progress*<sup>TM</sup>
