@@ -11,3 +11,6 @@ BOARD_XSD_PATH=$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/$(BOARD_XSA_FILE_NAME)
 
 # path where the extracted XSA's files will land
 BOARD_FOLDER_FSBL_BSP=$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/fsbl_bsp
+
+# path where the extracted XSA's files will land
+BOARD_FOLDER_FSBL_BSP_BASE=$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/fsbl_base
