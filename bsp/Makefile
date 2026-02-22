@@ -70,7 +70,7 @@ endef
 $(eval $(call DEFINE_COMPONENT,uboot,$(UBOOT_PATH),$(BOARD_SPECS)/uboot.defconfig,$(UBOOT_PATH)/configs/$(BOARD_NAME)_defconfig,$(CROSS_COMPILE_UBOOT)))
 
 # KERNEL
-$(eval $(call DEFINE_COMPONENT,kernel,$(KERNEL_PATH),$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/linux.defconfig,$(KERNEL_PATH)/arch/arm/configs/$(BOARD_NAME)_defconfig,$(CROSS_COMPILE_KERNEL),zImage Image dtbs))
+$(eval $(call DEFINE_COMPONENT,kernel,$(KERNEL_PATH),$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/linux.defconfig,$(KERNEL_PATH)/arch/arm/configs/$(BOARD_NAME)_defconfig,$(CROSS_COMPILE_KERNEL), LOADADDR=0x100000 uImage dtbs))
 
 # ROOTFS (Assuming Buildroot style, CROSS_COMPILE often handled internally by .config)
 $(eval $(call DEFINE_COMPONENT,rootfs,$(ROOTFS_PATH),$(BOARD_FOLDER_PATH)/$(BOARD_NAME)/rootfs.defconfig,$(ROOTFS_PATH)/configs/$(BOARD_NAME)_defconfig,""))
