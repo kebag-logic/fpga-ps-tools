@@ -33,6 +33,7 @@ The following toolchains and utilities are required on your host machine:
 * **FSBL Toolchain:** `arm-none-eabi-gcc` (Bare-metal)
 * **Linux/U-Boot Toolchain:** `arm-linux-gnueabihf-gcc` (Glibc/Musl)
 * **Utilities:** `unzip`, `make`, `dtc` (Device Tree Compiler), `uboot-tools` (for `mkimage`)
+* **Others**: `bison`, `flex`, `gcc`, `libssl`, `libgnutls`, `bzcat`,`autotools`, `bzip2`, `automake`, `gawk`
 
 ## Building the System
 
@@ -43,7 +44,6 @@ A hardware export file (`.xsa`) must be provided to tailor the FSBL to your spec
 ```tcl
 # Run within Vivado Tcl Console
 write_hw_platform -fixed -force -include_bit -file ./hardware_description.xsa
-
 ```
 
 ### 2. Compilation
@@ -58,7 +58,6 @@ Run the build using all available cores:
 
 ```bash
 make
-
 ```
 
 ## Deployment
@@ -78,7 +77,6 @@ The SD card must use an **MBR** partition table.
 ```bash
 sudo tar -xf rootfs/output/images/rootfs.tar -C /media/$USER/ext4_partition/
 sync
-
 ```
 
 ### JTAG Booting (Preferred for Debugging)
@@ -91,7 +89,6 @@ Ensure **SW1 Boot Mode** selection switches are set to **OFF** (JTAG Mode).
 source <path_to_vivado>/settings64.sh
 xsct
 xsct% connect -xvc-url <target_ip>:2542
-
 ```
 
 In the case a external computer is used, provide its happy as the **<target_ip>**.
@@ -104,13 +101,12 @@ Otherwise, just plainly use the localhost, 127.0.0.1, IP address.
 3. **Load FSBL:** `dow fsbl.elf; con` (Wait for DDR initialization)
 4. **Load U-Boot:** `stop; dow u-boot.elf; con`
 
-### QSPI Flash Programming
+### QSPI Flash Programming (No tested)
 
 To persist the system in Flash, package your components into a `BOOT.BIN` using a `.bif` file:
 
 ```bash
 xsct% program_flash -f BOOT.BIN -offset 0 -flash_type qspi-x4-single -fsbl fsbl.elf
-
 ```
 
 *Note: This is currently not supported*
@@ -125,5 +121,4 @@ Borek > setenv ipaddr 192.0.2.50     # Target IP
 Borek > tftpboot 0x3000000 zImage
 Borek > tftpboot 0x2A00000 system.dtb
 Borek > bootm 0x3000000 - 0x2A00000
-
 ```
