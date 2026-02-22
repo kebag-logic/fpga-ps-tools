@@ -122,7 +122,7 @@ Copy the `uImage` and `system.dtb` to your TFTP server root. In the U-Boot conso
 ```bash
 Borek > setenv serverip 192.0.2.1  # Host IP
 Borek > setenv ipaddr 192.0.2.50     # Target IP
-Borek > tftpboot 0x3000000 uImage
+Borek > tftpboot 0x3000000 zImage
 Borek > tftpboot 0x2A00000 system.dtb
 Borek > bootm 0x3000000 - 0x2A00000
 
