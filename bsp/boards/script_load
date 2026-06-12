@@ -1,8 +1,16 @@
 connect -xvc-url XVC_SERVER_ADDRESS:2542
+targets
 targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
 rst -system -stop
 dow bsp/boards/fsbl.elf
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #1"}
+rst -processor
+targets -set -filter {name =~ "ARM Cortex-A9 MPCore #0"}
 con
 exec sleep 3
 stop
+dow -data zynq-myir.dtb 0x2a00000
+#dow -data Image 0x3000000
+
 dow bsp/uboot/u-boot
+con

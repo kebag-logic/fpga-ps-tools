@@ -1,0 +1,1 @@
+boards/myir-z7020/myir-7020_board_info.mk

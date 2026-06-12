@@ -6,7 +6,10 @@
 	url = https://github.com/Xilinx/device-tree-xlnx.git
 [submodule "bsp/embeddedsw"]
 	path = bsp/embeddedsw
-	url = https://github.com/Xilinx/embeddedsw.git
+	url = git@github.com:kebag-logic/embeddedsw.git
 [submodule "bsp/uboot"]
 	path = bsp/uboot
-	url = https://github.com/u-boot/u-boot.git
+	url = git@github.com:kebag-logic/u-boot.git
+[submodule "bsp/linux"]
+	path = bsp/linux
+	url = https://github.com/gregkh/linux.git

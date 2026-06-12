@@ -1,0 +1,10 @@
+.*
+!/.gitignore
+
+# For now ignore the base bsp
+bsp/boards/myir-z7020/fsbl_bsp/bspconfig.h
+bsp/boards/myir-z7020/fsbl_bsp/drivers.txt
+bsp/boards/myir-z7020/fsbl_bsp/inbyte.c
+bsp/boards/myir-z7020/fsbl_bsp/outbyte.c
+bsp/boards/myir-z7020/fsbl_bsp/sysdef.xml
+bsp/boards/myir-z7020/fsbl_bsp/xparameters.h
