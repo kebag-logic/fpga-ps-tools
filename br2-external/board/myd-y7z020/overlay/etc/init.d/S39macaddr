@@ -13,3 +13,9 @@ else
 fi
 echo "eth0: MAC address $mac"
 ip link set eth0 address "$mac"
+
+# U-Boot has no MAC address source either: give it the same one, through its
+# environment on the SD card. Written only when it differs.
+if command -v fw_printenv >/dev/null 2>&1 && [ "$(fw_printenv -n ethaddr 2>/dev/null)" != "$mac" ]; then
+	fw_setenv ethaddr "$mac" && echo "eth0: MAC address saved in the U-Boot environment"
+fi
