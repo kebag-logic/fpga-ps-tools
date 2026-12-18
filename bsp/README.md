@@ -102,17 +102,17 @@ sync
 
 Set the **SW1 boot mode** switches with the power off (they are read at power-on only):
 
-| Boot from | Switch 1 | Switch 2 |
-| --- | --- | --- |
-| JTAG | ON | OFF |
-| SD card | OFF | ON |
-| QSPI flash | ON | ON |
+| Boot from | Switch 1 | Switch 2 | BOOT_MODE (0xF800025C) |
+| --- | --- | --- | --- |
+| SD card | ON | OFF | 5 (measured over JTAG) |
+| JTAG | OFF | ON | 0 (measured) |
+| NAND (not fitted) | OFF | OFF | 4 (measured) |
+| QSPI flash | ON | ON | 1 (derived from the three above) |
 
-Both switches OFF selects NAND flash, which the board does not have.
-With switch 1 OFF, only a resistor on the module holds MIO4 high. On one board
-the straps were sometimes latched as Quad-SPI with the switches set for the SD
-card; the card's SPL then boots the card anyway, but only if it is the SPL the
-BootROM starts (see `CONFIG_SPL_ZYNQ_MMC_FIRST`).
+Switch 1 ON sets the boot pin read as BOOT_MODE bit 0, and switch 2 OFF sets bit 2
+(MYIR module manual, table 5-1: boot pins 00 = JTAG, 01 = QSPI, 11 = SD).
+Read the latched value over JTAG to check a setting: `mdw 0xF800025C` on the
+DAP's AHB-AP (AP 0); this needs no CPU halt.
 
 **Connection via XSCT:**
 
