@@ -1,0 +1,15 @@
+#!/bin/sh
+# The board has no MAC address in hardware. Derive a fixed, locally
+# administered one for eth0 from the serial number of the eMMC (mmc1).
+# /data/macaddr, if present, overrides it.
+[ "$1" = start ] || exit 0
+
+if [ -s /data/macaddr ]; then
+	mac=$(head -n 1 /data/macaddr)
+else
+	cid=$(cat /sys/bus/mmc/devices/mmc1:*/cid 2>/dev/null | head -n 1)
+	[ -n "$cid" ] || { echo "eth0: no eMMC serial, MAC address left as is"; exit 0; }
+	mac=02:$(printf %s "$cid" | sha256sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/\1:\2:\3:\4:\5/')
+fi
+echo "eth0: MAC address $mac"
+ip link set eth0 address "$mac"

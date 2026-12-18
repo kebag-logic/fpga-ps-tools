@@ -1,0 +1,83 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] arm: zynq: spl: optionally try the SD card first
+
+On the MYIR MYD-Y7Z010/20-V2 the SD-card strap (MIO4 high, set only by
+the core module's resistor when SW1 switch 1 is OFF) is sometimes
+sampled low, so slcr.BOOT_MODE reads Quad-SPI (1) instead of SD (5)
+and SPL hangs in "Trying to boot from SPI".
+
+Add SPL_ZYNQ_MMC_FIRST: as the first thing after ps7_init SPL prints
+BOOT_MODE, the SD card-detect GPIO level and SDHCI0 PRESENT_STATE on
+the debug UART; then it
+tries MMC1 first and SPI second. Default off, no change for other boards.
+
+---
+diff -u -r a/arch/arm/mach-zynq/Kconfig b/arch/arm/mach-zynq/Kconfig
+--- a/arch/arm/mach-zynq/Kconfig	2026-12-17 19:08:09.726087302 +0100
++++ b/arch/arm/mach-zynq/Kconfig	2026-12-17 19:08:09.737887055 +0100
+@@ -56,6 +56,16 @@
+ config ZYNQ_SDHCI_MAX_FREQ
+ 	default 52000000
+ 
++config SPL_ZYNQ_MMC_FIRST
++	bool "SPL: try the SD card (MMC1) first, whatever the boot-mode straps say"
++	depends on SPL_MMC
++	help
++	  Normally SPL loads the next stage only from the device selected by
++	  the BOOT_MODE straps (slcr.BOOT_MODE). With this option SPL always
++	  tries the SD card (MMC1) first and the Quad-SPI flash second, and
++	  prints the raw BOOT_MODE register. Use it for an SD card that must
++	  boot even when the straps are misread as Quad-SPI.
++
+ source "board/xilinx/Kconfig"
+ source "board/xilinx/zynq/Kconfig"
+ source "board/BuR/zynq/Kconfig"
+diff -u -r a/arch/arm/mach-zynq/spl.c b/arch/arm/mach-zynq/spl.c
+--- a/arch/arm/mach-zynq/spl.c	2026-12-17 19:08:09.726014072 +0100
++++ b/arch/arm/mach-zynq/spl.c	2026-12-17 19:13:10.597614942 +0100
+@@ -27,6 +27,21 @@
+ #if !defined(CONFIG_DEBUG_UART_BOARD_INIT)
+ 	ps7_init();
+ #endif
++#if CONFIG_IS_ENABLED(ZYNQ_MMC_FIRST) && defined(CONFIG_DEBUG_UART)
++	/*
++	 * First thing after ps7_init: the latched straps and the SD card
++	 * detect. BOOT_MODE[2:0]: 5 = SD, 1 = QSPI. GPIO bank 1 bit 14 = MIO46
++	 * (SD0 CD, low = card in), bit 15 = MIO47 (SD0 WP). SDHCI0
++	 * PRESENT_STATE bit 16 = card inserted, bit 18 = CD pin level.
++	 */
++	printascii("SPL: BOOT_MODE=");
++	printhex8(readl(0xF800025C));
++	printascii(" GPIO_DATA_RO_1=");
++	printhex8(readl(0xE000A064));
++	printascii(" SD0_PRESENT_STATE=");
++	printhex8(readl(0xE0100024));
++	printascii("\n");
++#endif
+ 
+ 	arch_cpu_init();
+ }
+@@ -42,6 +57,23 @@
+ }
+ #endif
+ 
++#if CONFIG_IS_ENABLED(ZYNQ_MMC_FIRST)
++void board_boot_order(u32 *spl_boot_list)
++{
++	u32 bm = zynq_slcr_get_boot_mode();
++	int n = 0;
++
++	printf("SPL: BOOT_MODE 0x%02x (straps %u: %s)\n", bm, bm & ZYNQ_BM_MASK,
++	       (bm & ZYNQ_BM_MASK) == ZYNQ_BM_SD ? "SD card" :
++	       (bm & ZYNQ_BM_MASK) == ZYNQ_BM_QSPI ? "QSPI" :
++	       (bm & ZYNQ_BM_MASK) == ZYNQ_BM_JTAG ? "JTAG" : "other");
++	spl_boot_list[n++] = BOOT_DEVICE_MMC1;
++#if CONFIG_IS_ENABLED(SPI)
++	spl_boot_list[n++] = BOOT_DEVICE_SPI;
++#endif
++}
++#endif
++
+ u32 spl_boot_device(void)
+ {
+ 	u32 mode;

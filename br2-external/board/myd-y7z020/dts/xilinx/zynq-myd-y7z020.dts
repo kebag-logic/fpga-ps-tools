@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * MYIR MYD-Y7Z010/20 carrier with the MYC-Y7Z020 module.
+ * The same file builds for U-Boot and for Linux.
+ */
+/dts-v1/;
+#include "zynq-myc-y7z020.dtsi"
+
+/ {
+	model = "MYIR MYD-Y7Z020";
+	compatible = "myir,myd-y7z020", "xlnx,zynq-7000";
+
+	aliases {
+		ethernet0 = &gem0;
+		mmc0 = &sdhci0;		/* TF slot */
+		mmc1 = &sdhci1;		/* eMMC */
+		serial0 = &uart1;
+		spi0 = &qspi;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* USB3320C on the carrier, host only. The PHY switches VBUS. */
+	usb_phy0: usb-phy@e0002000 {
+		compatible = "ulpi-phy";
+		#phy-cells = <0>;
+		reg = <0xe0002000 0x1000>;
+		view-port = <0x0170>;
+		drv-vbus;
+	};
+};
+
+/*
+ * TF slot. Card detect is wired to MIO46. The slot has no write-protect
+ * signal; the XSA maps one to MIO47, which is not connected.
+ *
+ * Not described on purpose: I2C0 (its pins go nowhere), and the module LED on
+ * MIO8 (one MYIR manual calls that pin a PHY reset).
+ */
+&sdhci0 {
+	bootph-all;
+	status = "okay";
+	bus-width = <4>;
+	no-1-8-v;
+	disable-wp;
+};
+
+&uart1 {
+	bootph-all;
+	status = "okay";
+};
+
+&usb0 {
+	status = "okay";
+	dr_mode = "host";
+	usb-phy = <&usb_phy0>;
+};

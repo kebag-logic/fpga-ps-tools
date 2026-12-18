@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * U-Boot only, included by its build. Without the handle U-Boot scans the MDIO
+ * bus, prints the address it found, and keeps "mdio list" usable even if the
+ * PHY does not answer at address 0.
+ */
+&gem0 {
+	/delete-property/ phy-handle;
+};

@@ -62,6 +62,20 @@ make
 
 ## Deployment
 
+### SD card image (Buildroot)
+
+One Buildroot run builds the toolchain, U-Boot (with SPL), the kernel, the root
+file system and a complete card image. It needs the `bsp/rootfs` submodule only:
+
+```bash
+git submodule update --init bsp/rootfs
+br2-external/configure.sh "$PWD/build"
+make -C build
+```
+
+The result is `build/images/myir-z7020-sdcard.img`, with a `.bmap` and a
+`.sha256` beside it.
+
 ### SD Card Preparation
 
 The SD card must use an **MBR** partition table.
@@ -81,7 +95,15 @@ sync
 
 ### JTAG Booting (Preferred for Debugging)
 
-Ensure **SW1 Boot Mode** selection switches are set to **OFF** (JTAG Mode).
+Set the **SW1 boot mode** switches with the power off (they are read at power-on only):
+
+| Boot from | Switch 1 | Switch 2 |
+| --- | --- | --- |
+| JTAG | ON | OFF |
+| SD card | OFF | ON |
+| QSPI flash | ON | ON |
+
+Both switches OFF selects NAND flash, which the board does not have.
 
 **Connection via XSCT:**
 

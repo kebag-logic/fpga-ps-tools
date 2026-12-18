@@ -1,0 +1,33 @@
+# On top of xilinx_zynq_virt_defconfig
+CONFIG_DEFAULT_DEVICE_TREE="zynq-myd-y7z020"
+CONFIG_OF_LIST="zynq-myd-y7z020"
+
+# First sign of life from SPL, on UART1
+CONFIG_DEBUG_UART=y
+CONFIG_DEBUG_UART_ZYNQ=y
+CONFIG_DEBUG_UART_BASE=0xe0001000
+CONFIG_DEBUG_UART_CLOCK=100000000
+CONFIG_DEBUG_UART_ANNOUNCE=y
+
+# Boot the card, or stop at the prompt
+CONFIG_SYS_PROMPT="Borek> "
+CONFIG_BOOTDELAY=3
+CONFIG_BOOTCOMMAND="run bootcmd_mmc0"
+CONFIG_CMD_PART=y
+
+# YT8521SH on GEM0
+CONFIG_PHY_MOTORCOMM=y
+CONFIG_CMD_MDIO=y
+
+# The board has no NAND and no parallel NOR
+# CONFIG_ENV_IS_IN_NAND is not set
+# CONFIG_ENV_IS_IN_SPI_FLASH is not set
+# CONFIG_MTD_RAW_NAND is not set
+# CONFIG_MTD_NOR_FLASH is not set
+
+# SD card first, whatever the straps say: the MIO4 strap is sometimes read
+# as Quad-SPI on this board (FIRST-BOOT.md). SPL prints the raw BOOT_MODE.
+# Needs patches/uboot/0001-arm-zynq-spl-optionally-try-the-SD-card-first.patch
+CONFIG_SPL_ZYNQ_MMC_FIRST=y
+# Tell this card's boot loader apart from any older copy (banner shows it)
+CONFIG_LOCALVERSION="-myd2"
