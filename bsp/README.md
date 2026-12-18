@@ -65,16 +65,21 @@ make
 ### SD card image (Buildroot)
 
 One Buildroot run builds the toolchain, U-Boot (with SPL), the kernel, the root
-file system and a complete card image. It needs the `bsp/rootfs` submodule only:
+file system, a complete card image with RAUC A/B update, and signed update
+bundles. It needs the `bsp/rootfs` submodule and a RAUC key directory, which
+must stay out of this repository:
 
 ```bash
 git submodule update --init bsp/rootfs
-br2-external/configure.sh "$PWD/build"
+br2-external/scripts/gen-dev-keys.sh ../rauc-dev-keys   # once; development keys only
+RAUC_KEY_DIR=../rauc-dev-keys br2-external/configure.sh "$PWD/build"
 make -C build
 ```
 
-The result is `build/images/myir-z7020-sdcard.img`, with a `.bmap` and a
-`.sha256` beside it.
+The result is `build/images/myir-z7020-rauc.img`, with a `.bmap` and a
+`.sha256` beside it, and the update bundle `myir-myd-y7z020-<version>.raucb`.
+The card layout, the boot chooser and the update procedure are in
+[br2-external/README-RAUC.md](../br2-external/README-RAUC.md).
 
 ### SD Card Preparation
 
@@ -104,6 +109,10 @@ Set the **SW1 boot mode** switches with the power off (they are read at power-on
 | QSPI flash | ON | ON |
 
 Both switches OFF selects NAND flash, which the board does not have.
+With switch 1 OFF, only a resistor on the module holds MIO4 high. On one board
+the straps were sometimes latched as Quad-SPI with the switches set for the SD
+card; the card's SPL then boots the card anyway, but only if it is the SPL the
+BootROM starts (see `CONFIG_SPL_ZYNQ_MMC_FIRST`).
 
 **Connection via XSCT:**
 
