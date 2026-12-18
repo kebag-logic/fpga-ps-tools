@@ -1,4 +1,4 @@
-# Bring-up SD card, on top of bsp/boards/myir-z7020/rootfs.defconfig
+# SD card with RAUC A/B update, on top of bsp/boards/myir-z7020/rootfs.defconfig
 
 # Toolchain: hard float, like the gnueabihf compiler the BSP used before
 # BR2_ARM_EABI is not set
@@ -30,7 +30,21 @@ BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
 BR2_PACKAGE_DOSFSTOOLS=y
 BR2_PACKAGE_DOSFSTOOLS_MKFS_FAT=y
 BR2_PACKAGE_USBUTILS=y
+
+# RAUC: A/B root file system slots, U-Boot boot chooser, verity bundles.
+# The CLI works without the D-Bus service.
 BR2_PACKAGE_RAUC=y
+# BR2_PACKAGE_RAUC_DBUS is not set
+BR2_PACKAGE_LIBUBOOTENV=y
+BR2_TARGET_UBOOT_INITIAL_ENV=y
+BR2_PACKAGE_HOST_RAUC=y
+BR2_PACKAGE_HOST_SQUASHFS=y
+BR2_PACKAGE_HOST_E2FSPROGS=y
+
+# Read-only root; writable state on /data. Each slot carries its kernel and
+# device tree in /boot.
+# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+BR2_LINUX_KERNEL_INSTALL_TARGET=y
 
 # U-Boot: mainline 2026.07, SPL as boot.bin
 # U-Boot patches (SPL tries the SD card first)
@@ -65,7 +79,7 @@ BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
 
 # Images
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_FPGA_PS_TOOLS_PATH)/board/myd-y7z020/overlay"
-BR2_TARGET_ROOTFS_EXT2_LABEL="rootfs-a"
+BR2_TARGET_ROOTFS_EXT2_LABEL="rootfs"
 BR2_TARGET_ROOTFS_EXT2_SIZE="1024M"
 # BR2_TARGET_ROOTFS_CPIO is not set
 # BR2_TARGET_ROOTFS_TAR is not set
@@ -76,4 +90,5 @@ BR2_PACKAGE_HOST_MTOOLS=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT_SOURCE="$(BR2_EXTERNAL_FPGA_PS_TOOLS_PATH)/board/myd-y7z020/boot.cmd"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_FPGA_PS_TOOLS_PATH)/board/myd-y7z020/post-build.sh"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_FPGA_PS_TOOLS_PATH)/board/myd-y7z020/post-image.sh"

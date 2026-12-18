@@ -1,0 +1,18 @@
+#!/bin/sh
+# Last init script: the system came up, so mark the booted RAUC slot good.
+# This resets its try counter (BOOT_<slot>_LEFT) in the U-Boot environment.
+# A slot that never gets here loses one try per boot; with no tries left
+# U-Boot boots the other slot.
+[ "$1" = start ] || exit 0
+
+slot=$(sed -n 's/.*rauc\.slot=\([AB]\).*/\1/p' /proc/cmdline)
+if [ -z "$slot" ]; then
+	echo "rauc: no rauc.slot= on the kernel command line; not marking"
+	exit 0
+fi
+if rauc status mark-good >/tmp/rauc-mark-good.log 2>&1; then
+	echo "rauc: slot $slot marked good"
+else
+	echo "rauc: mark-good failed for slot $slot:"
+	cat /tmp/rauc-mark-good.log
+fi

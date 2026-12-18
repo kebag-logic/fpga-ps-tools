@@ -1,0 +1,14 @@
+#!/bin/sh
+# The root file system is read-only. State that must survive a reboot lives
+# on /data (partition 4, mounted by "mount -a" before the init scripts run).
+# post-build.sh points /var/db/dhcpcd and /var/lib/seedrng at /data/state/.
+[ "$1" = start ] || exit 0
+
+if ! grep -q ' /data ' /proc/mounts; then
+	echo "data: /data is not mounted; state will not be saved"
+	exit 0
+fi
+for d in /data/state/dhcpcd /data/state/seedrng /data/rauc; do
+	[ -d "$d" ] || mkdir -p "$d"
+done
+chmod 0700 /data/state/seedrng
