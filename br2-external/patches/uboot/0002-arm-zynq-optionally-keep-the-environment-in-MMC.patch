@@ -1,0 +1,44 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] arm: zynq: optionally keep the environment in MMC
+
+Add ZYNQ_ENV_IN_MMC: env_get_location() then returns ENVL_MMC for
+every boot mode. The default code chooses by the BOOT_MODE straps and
+has no MMC case, so an SD card booted with SPL_ZYNQ_MMC_FIRST while the
+straps read Quad-SPI would lose its environment, and RAUC its boot
+counters.
+---
+diff -u -r a/arch/arm/mach-zynq/Kconfig b/arch/arm/mach-zynq/Kconfig
+--- a/arch/arm/mach-zynq/Kconfig
++++ b/arch/arm/mach-zynq/Kconfig
+@@ -66,6 +66,18 @@
+ 	  prints the raw BOOT_MODE register. Use it for an SD card that must
+ 	  boot even when the straps are misread as Quad-SPI.
+ 
++config ZYNQ_ENV_IN_MMC
++	bool "Keep the environment in MMC, whatever the boot-mode straps say"
++	depends on ENV_IS_IN_MMC
++	help
++	  env_get_location() picks the environment location from the
++	  BOOT_MODE straps and never returns ENVL_MMC. With this option the
++	  environment is always read from and saved to the MMC device in
++	  ENV_MMC_DEVICE_INDEX, at ENV_OFFSET (and ENV_OFFSET_REDUND). Use it
++	  with SPL_ZYNQ_MMC_FIRST, so that boot counters kept in the
++	  environment (for example by RAUC) survive a boot with misread
++	  straps.
++
+ source "board/xilinx/Kconfig"
+ source "board/xilinx/zynq/Kconfig"
+ source "board/BuR/zynq/Kconfig"
+diff -u -r a/board/xilinx/zynq/board.c b/board/xilinx/zynq/board.c
+--- a/board/xilinx/zynq/board.c
++++ b/board/xilinx/zynq/board.c
+@@ -145,6 +145,9 @@
+ 	if (prio)
+ 		return ENVL_UNKNOWN;
+ 
++	if (IS_ENABLED(CONFIG_ZYNQ_ENV_IN_MMC))
++		return ENVL_MMC;
++
+ 	switch (bootmode) {
+ 	case ZYNQ_BM_SD:
+ 		if (IS_ENABLED(CONFIG_ENV_IS_IN_FAT))

@@ -26,8 +26,27 @@ CONFIG_CMD_MDIO=y
 # CONFIG_MTD_NOR_FLASH is not set
 
 # SD card first, whatever the straps say: the MIO4 strap is sometimes read
-# as Quad-SPI on this board (FIRST-BOOT.md). SPL prints the raw BOOT_MODE.
+# as Quad-SPI on this board (bsp/README.md, SW1). SPL prints the raw BOOT_MODE.
 # Needs patches/uboot/0001-arm-zynq-spl-optionally-try-the-SD-card-first.patch
 CONFIG_SPL_ZYNQ_MMC_FIRST=y
 # Tell this card's boot loader apart from any older copy (banner shows it)
-CONFIG_LOCALVERSION="-myd2"
+CONFIG_LOCALVERSION="-rauc1"
+
+# Environment: raw and redundant on the SD card (mmc0), in the 1 MiB in front
+# of partition 1: copy 1 at 768 KiB, copy 2 at 896 KiB, 128 KiB each. Never on
+# the eMMC (mmc1) or the QSPI. RAUC's boot counters live here.
+# Needs patches/uboot/0002-arm-zynq-optionally-keep-the-environment-in-MMC.patch
+# CONFIG_ENV_IS_IN_FAT is not set
+# CONFIG_ENV_IS_IN_EXT4 is not set
+CONFIG_ENV_IS_IN_MMC=y
+CONFIG_ENV_REDUNDANT=y
+CONFIG_ENV_SIZE=0x20000
+CONFIG_ENV_OFFSET=0xC0000
+CONFIG_ENV_OFFSET_REDUND=0xE0000
+CONFIG_ENV_MMC_DEVICE_INDEX=0
+CONFIG_ZYNQ_ENV_IN_MMC=y
+CONFIG_CMD_SETEXPR=y
+
+# SPL: load only real (FIT) images; a missing payload gives an error, not a
+# jump into whatever the flash holds
+# CONFIG_SPL_RAW_IMAGE_SUPPORT is not set
