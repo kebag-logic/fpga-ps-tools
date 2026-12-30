@@ -1,0 +1,16 @@
+# RAM target, on top of ../linux.fragment. scripts/check-ram-target.sh checks
+# the result.
+
+# No SD card and no eMMC
+# CONFIG_MMC is not set
+
+# No QSPI flash and no other flash; no user-space access to an SPI bus
+# CONFIG_MTD is not set
+# CONFIG_SPI is not set
+
+# No other disk
+# CONFIG_USB_STORAGE is not set
+# CONFIG_SCSI is not set
+
+# No register access past the drivers
+# CONFIG_DEVMEM is not set

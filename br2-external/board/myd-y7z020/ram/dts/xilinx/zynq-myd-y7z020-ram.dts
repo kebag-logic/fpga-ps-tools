@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * MYD-Y7Z020 for the RAM target: the board as it is, without its card slot,
+ * eMMC and QSPI flash. Linux only; U-Boot uses the board's own file.
+ */
+#include "zynq-myd-y7z020.dts"
+
+&sdhci0 {
+	status = "disabled";
+};
+
+&sdhci1 {
+	status = "disabled";
+};
+
+&qspi {
+	status = "disabled";
+};
