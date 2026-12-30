@@ -27,12 +27,16 @@ line, `uio_pdrv_genirq.of_id=kebag-logic,milan-chi`.
 IRQF2P[0]: GIC interrupt 61, level, active high, `<0 29 4>` in the node.
 Interrupt 62 stays free for a second block.
 
-1. After a load every mask is 0. Enable the source in `mbx` or `csr`, and its
+1. Open `/dev/uio0` and `write` a 32-bit 1 to it. The kernel switches the line
+   off at every interrupt and only this write switches it on again, so a
+   program that ended before its last write leaves the next one waiting for
+   ever.
+2. After a load every mask is 0. Enable the source in `mbx` or `csr`, and its
    bit in `CHI_IRQ_ENABLE`.
-2. `read` 4 bytes from `/dev/uio0`: it waits for the interrupt. The kernel
-   then switches the line off at the interrupt controller.
-3. Serve every enabled source, until the line is low.
-4. `write` a 32-bit 1 to `/dev/uio0`: this arms the line again.
+3. Serve what is pending already.
+4. Wait with `poll` and a time-out. When an interrupt came, `read` 4 bytes.
+5. Serve every enabled source, until the line is low, also after a time-out.
+   Then `write` a 32-bit 1 again and go to step 4.
 
 ## Load first, then read
 
@@ -44,6 +48,10 @@ nothing on the way has a time-out.
 - The node is `disabled` in the device tree file. The start script enables it
   only after a successful load, so a start without a fabric has no
   `/dev/uio0`.
+- The script cannot tell what it loaded. Any complete file for the XC7Z020
+  enables the window, also one without the bus port, and then the first access
+  hangs. A file that was cut short should stop the script with `Timeout wait
+  for FPGA to config`; that is read in U-Boot's source, not tried.
 - No new load while Linux runs. For a new fabric, start again.
 - `RST_EPOCH` (`csr`, offset `0x720`) changes when the datapath was reset. A
   program attaches again when it changes, and after every load, even if the
@@ -63,8 +71,10 @@ fabric design must connect both; `design_1.hwh` here does not.
 
 ## Not proven yet
 
-QEMU shows the node, the three maps and the registered interrupt. It has no
-fabric. The first test on a board has to show:
+QEMU shows the node, the three maps, and that a program with the steps above
+gets interrupt 61, also when it was raised before the program started. The test
+raises the input of the interrupt controller itself: QEMU has no fabric. The
+first test on a board has to show:
 
 - `ID` read after U-Boot's load and again after Linux has started, with the
   rate of FCLK0 checked

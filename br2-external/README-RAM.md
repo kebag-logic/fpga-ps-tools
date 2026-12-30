@@ -2,38 +2,120 @@
 
 This target starts Linux without the SD card and cannot write the card, the
 eMMC or the QSPI flash. It is for tests on the bench: a debugger loads U-Boot
-into RAM, and U-Boot fetches everything else by TFTP over the processor's own
-network port. After a reset or a power cycle nothing is left of it.
+into RAM, and U-Boot fetches everything else by TFTP over the ARM's own network
+port. As long as SW1 says JTAG, nothing of it is left after a reset or a power
+cycle.
 
 The SD card image ([README-RAUC.md](README-RAUC.md)) is a separate target. Both
 start from the same kernel and U-Boot options; this one then takes the storage
 drivers out. The start scripts are separate.
 
-## How it works
+## Before you start: SW1
 
-1. With the boot mode set to JTAG, the debugger loads SPL (`u-boot-spl`) into
-   on-chip RAM and runs it to `board_init_r`. SPL has set up the DDR memory by
-   then. The debugger puts `u-boot.img` at `0x10000000` and lets SPL go on.
-2. SPL starts U-Boot from that address. Its environment is the built-in one,
-   at every start.
-3. U-Boot gets its addresses by DHCP and fetches the start script `boot.scr`.
-   Without a DHCP server, type at the prompt:
-   `setenv ipaddr <board>; setenv serverip <server>; boot`
-   The MAC address is random at each start; `setenv ethaddr <address>` before
-   `boot` fixes it.
-4. The start script fetches the kernel, the device tree and the RAM file
-   system, then the fabric image, and loads the fabric. The fabric is last
-   because a debugger reset clears it. After a complete load the script
-   enables the fabric's register window in the device tree.
-5. Linux starts. Log in as root on the serial console, 115200 baud.
+With SW1 on "SD card", power-on starts the card, and the card's start script
+writes to it, before a debugger is attached.
 
-If a file is missing or the fabric does not load, U-Boot stops at its prompt.
-To start without a fabric: `setenv fabric none; boot`. The register window
-stays disabled then, because an access to a missing fabric hangs the ARM.
+1. Switch the power off. Set SW1 to JTAG: switch 1 OFF, switch 2 ON. The table
+   is in [bsp/README.md](../bsp/README.md), "JTAG Booting".
+2. Switch the power on and read `0xF800025C` over the debugger. It must be 0.
+   If not, switch the power off and correct SW1. Load nothing before it is 0.
+
+If SPL still says `Unsupported boot mode selected`, SW1 is wrong. SPL then asks
+for a reset: **do not reset**, that can start the card. Switch the power off and
+correct SW1.
+
+## Build
+
+In a fresh clone, from its top folder. No RAUC keys are needed.
+
+```
+git submodule update --init bsp/rootfs
+out=$PWD/build-ram          # must be an absolute path
+make -C bsp/rootfs O=$out BR2_EXTERNAL=$PWD/br2-external myd_y7z020_ram_defconfig
+make -C $out
+br2-external/scripts/check-ram-target.sh $out
+```
+
+| File in `$out/images` | Carried by |
+| --- | --- |
+| `u-boot-spl.bin`, `u-boot.img` | debugger |
+| `u-boot-spl` | nobody: it only tells addresses, and does not start |
+| `boot.scr`, `zImage`, `zynq-myd-y7z020-ram.dtb`, `rootfs.cpio.gz` | network |
+| `fabric.bit`, which you add | network |
+
+`fabric.bit` is a whole Vivado bitstream (`.bit`, not `.bin`) for the XC7Z020.
+It comes from the milan-fpga repository, built for this board with the ARM as
+control host. Without one, start with `fabric none` as below.
+
+## Start
+
+1. Connect the debugger, the serial console (115200 baud) and the ARM's own
+   network socket. The sockets LINK1 and LINK2 belong to the fabric and do not
+   work here.
+2. Let a TFTP server serve `$out/images`. U-Boot takes its address and the
+   server's by DHCP. The DHCP server must answer by unicast, as most do: U-Boot
+   never sees a broadcast answer.
+3. Start OpenOCD, with the file for your JTAG cable as `CABLE`:
+
+   ```
+   openocd -f CABLE -f target/zynq_7000.cfg -c "target create zynq.ahb mem_ap -dap zynq.dap -ap-num 0" -c init
+   ```
+
+   and find the address of `board_init_r`; it changes with each build:
+
+   ```
+   $out/host/bin/arm-linux-nm $out/images/u-boot-spl | grep board_init_r
+   ```
+
+4. Type in OpenOCD's console (`telnet localhost 4444`), with full paths:
+
+   ```
+   zynq.ahb mdw 0xF800025C                    must show 0, see "SW1"
+   targets zynq.cpu0
+   halt
+   load_image <images>/u-boot-spl.bin 0 bin   into on-chip RAM, entry address 0
+   bp <address of board_init_r> 4 hw
+   resume 0                                   SPL sets up the DDR memory
+   wait_halt
+   rbp all
+   load_image <images>/u-boot.img 0x10000000 bin
+   resume                                     SPL starts U-Boot
+   ```
+
+5. U-Boot counts down 3 seconds. Leave it alone, and it fetches `boot.scr` and
+   starts. Press a key within the 3 seconds to get its prompt instead:
+
+   | To | Type at the prompt |
+   | --- | --- |
+   | start without a fabric | `setenv fabric none; boot` |
+   | start without a DHCP server | `setenv ipaddr <board>; setenv serverip <server>; boot` |
+   | keep one MAC address (it is random at each start) | `setenv -f ethaddr <address>; boot` |
+
+6. Linux starts. Log in as `root`, without a password.
+
+The start script fetches the kernel, the device tree and the RAM file system,
+then the fabric, and loads it. The fabric is last because a debugger reset
+clears it. Only after a complete load does the script enable the fabric's
+register window in the device tree: an access to a missing fabric hangs the ARM.
+
+The order of the debugger's steps was tried over QEMU's debug port. The OpenOCD
+commands have not been run on a board yet.
+
+## If it does not start
+
+| You see | It means |
+| --- | --- |
+| `Unsupported boot mode selected` | SW1 is wrong: power off, do not reset, see "SW1" |
+| `tftpserverip/serverip has to be set` | no DHCP answer: no network, or the server answers by broadcast. Type the addresses |
+| `TFTP error`, then the prompt | the file is not on the server, or the server does not answer |
+| the row of `#` stands still | the server stopped half way, and U-Boot waits for ever. Press Ctrl-C and type `boot` |
+| `Command 'loadb' failed` | not a whole `.bit` file for the XC7Z020 |
+
+In all these cases Linux does not start and nothing is written.
 
 Only U-Boot loads the fabric, and only as a whole: a complete load switches
 the level shifters and resets between ARM and fabric. Linux has no driver to
-load one. For a new fabric, start again.
+load one. For a new fabric, start again from the debugger.
 
 After a kernel panic the ARM halts and the fabric keeps running. The card
 image restarts after 5 seconds instead, which would clear the fabric.
@@ -44,44 +126,47 @@ After a load the fabric's registers appear as `/dev/uio0`.
 [README-FABRIC.md](README-FABRIC.md) says how to use them, and what Linux must
 leave alone.
 
-## Build
-
-```
-make -C bsp/rootfs O=<output dir> BR2_EXTERNAL=<repository>/br2-external myd_y7z020_ram_defconfig
-make -C <output dir>
-```
-
-It needs no RAUC keys. The TFTP server serves `<output dir>/images`, with the
-fabric image added as `fabric.bit`:
-
-| File | Carried by |
-| --- | --- |
-| `u-boot-spl`, `u-boot.img` | debugger |
-| `boot.scr`, `zImage`, `zynq-myd-y7z020-ram.dtb`, `rootfs.cpio.gz`, `fabric.bit` | network |
-
 ## Test
 
 ```
-br2-external/scripts/check-ram-target.sh <output dir>
-br2-external/scripts/test_ram_qemu.py <output dir>/images <log dir>
+br2-external/scripts/check-ram-target.sh $out
+br2-external/scripts/test_ram_qemu.py $out/images <log dir>
 ```
 
-The first checks both configurations and the start script for anything that
-could write a store. The second starts the target in QEMU up to a shell, once
-without and once with the register window. QEMU does not prove DHCP, the
-network in Linux, a fabric, an access to its registers, or its interrupt.
+The first looks at the build: drivers, commands, device tree and start script
+against a list of what could reach a store, and whether the images belong to
+the files in this repository.
+
+The second starts the images in QEMU with a card, an eMMC and a flash attached,
+and compares their content afterwards. One start is without a fabric. In the
+other the fabric does not load, because QEMU has none; the test then types the
+script's last two steps itself and follows README-FABRIC.md up to two
+interrupts.
+
+Not proven by QEMU: DHCP, the network in Linux, a fabric and its load, the
+script's own way on after a good load, an access to the registers, the
+interrupt's way from the fabric to the ARM, the second CPU, the debugger's
+steps, and the PHY reset on MIO7.
 
 ## How to change it
 
 | To change | Edit | It affects |
 | --- | --- | --- |
-| packages, console, login | `configs/myd_y7z020_ram_defconfig` | this target |
+| packages, console, login | `configs/myd_y7z020_ram_defconfig`, then its `make` line above | this target |
 | kernel options | `board/myd-y7z020/ram/linux.fragment` | this target |
 | U-Boot options | `board/myd-y7z020/ram/uboot.fragment` | this target |
-| the fabric's register window | see [README-FABRIC.md](README-FABRIC.md) | programs that use `/dev/uio0` |
 | files to fetch, kernel arguments | `board/myd-y7z020/ram/boot.cmd` | this target |
 | device tree | `board/myd-y7z020/ram/dts/` | this target |
+| the fabric's register window | see [README-FABRIC.md](README-FABRIC.md) | programs that use `/dev/uio0` |
 | `linux.fragment`, `uboot.fragment`, `dts/`, `ps7_init_*` in `board/myd-y7z020/` | the same | both targets: test the card image too |
 
-A new driver for a card or flash belongs in the card's files only. If one gets
-in here, `check-ram-target.sh` fails.
+A plain `make` does not notice an edit of `boot.cmd`, of a device tree or of
+`ps7_init_*`. This rebuilds all of them:
+
+```
+make -C $out host-uboot-tools-rebuild uboot-rebuild linux-rebuild all
+```
+
+A new driver for a card or flash belongs in the card's files only.
+`check-ram-target.sh` fails for the drivers, commands and device tree nodes in
+its lists, not for one they do not name: add it there.

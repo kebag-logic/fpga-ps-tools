@@ -40,7 +40,9 @@ BR2_TARGET_UBOOT_NEEDS_GNUTLS=y
 BR2_TARGET_UBOOT_FORMAT_IMG=y
 # BR2_TARGET_UBOOT_FORMAT_BIN is not set
 BR2_TARGET_UBOOT_SPL=y
-BR2_TARGET_UBOOT_SPL_NAME="spl/boot.bin spl/u-boot-spl"
+# The debugger loads the .bin, which has the device tree attached; the other
+# file only tells it addresses
+BR2_TARGET_UBOOT_SPL_NAME="spl/u-boot-spl.bin spl/u-boot-spl"
 
 # Linux: the card's configuration, then what the RAM target takes away
 BR2_LINUX_KERNEL=y
