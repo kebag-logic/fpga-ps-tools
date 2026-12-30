@@ -1,9 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
  * MYD-Y7Z020 for the RAM target: the board as it is, without its card slot,
- * eMMC and QSPI flash. Linux only; U-Boot uses the board's own file.
+ * eMMC and QSPI flash, and with the register window of the fabric. Linux
+ * only; U-Boot uses the board's own file.
  */
 #include "zynq-myd-y7z020.dts"
+
+/*
+ * Three parts of the control host interface, each a UIO map of its own.
+ * Interrupt: IRQF2P[0], GIC 61, level, active high. The start script enables
+ * the node after it has loaded the fabric; without a fabric an access hangs
+ * the ARM.
+ */
+&amba {
+	milan-chi@90000000 {
+		compatible = "kebag-logic,milan-chi";
+		reg = <0x90000000 0x10000>,
+		      <0x90100000 0x8000>,
+		      <0x90120000 0x1000>;
+		reg-names = "csr", "mbx", "chi";
+		interrupts = <0 29 4>;
+		status = "disabled";
+	};
+};
 
 &sdhci0 {
 	status = "disabled";

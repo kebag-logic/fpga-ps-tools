@@ -12,5 +12,13 @@
 # CONFIG_USB_STORAGE is not set
 # CONFIG_SCSI is not set
 
+# The fabric's register window for user space
+CONFIG_UIO=y
+CONFIG_UIO_PDRV_GENIRQ=y
+
+# Only U-Boot loads the fabric: a load under a running Linux can
+# hang the ARM
+# CONFIG_FPGA is not set
+
 # No register access past the drivers
 # CONFIG_DEVMEM is not set

@@ -7,13 +7,16 @@ QEMU stands in for the debugger: it puts SPL and u-boot.img into RAM and
 starts SPL in JTAG boot mode. Its built-in TFTP server stands in for the
 server on the bench. Two starts:
 
-  linux      with fabric=none: must reach a shell
-  no-fabric  with the default fabric.bit: QEMU has no fabric to load, so the
-             start script must stop at the U-Boot prompt and not start Linux
+  no-fabric  with fabric=none: must reach a shell, without /dev/uio0
+  window     with the default fabric.bit: QEMU has no fabric to load, so the
+             start script must stop at the U-Boot prompt. The test then types
+             the script's last two steps itself: Linux must show the register
+             window as /dev/uio0
 
 Not proven here: DHCP (QEMU answers by broadcast, which U-Boot's Ethernet
-driver drops, so the test sets the addresses), loading a fabric, and any
-interrupt from it.
+driver drops, so the test sets the addresses), the network in Linux (QEMU's PHY
+has another address than the board's), loading a fabric, any access to its
+registers, and any interrupt from it.
 """
 import os
 import re
@@ -28,6 +31,7 @@ UBOOT_IMG_ADDR = 0x10000000  # CONFIG_SPL_LOAD_FIT_ADDRESS
 SERVED = ('boot.scr', 'zImage', 'zynq-myd-y7z020-ram.dtb', 'rootfs.cpio.gz')
 NETWORK = 'net=192.0.2.0/24,host=192.0.2.1'  # inside QEMU only, addresses as in bsp/README.md
 ADDRESSES = 'setenv ipaddr 192.0.2.50; setenv serverip 192.0.2.1'
+WINDOW = (('csr', 0x90000000, 0x10000), ('mbx', 0x90100000, 0x8000), ('chi', 0x90120000, 0x1000))
 UBOOT_PROMPT = r'Borek> '
 SHELL_PROMPT = r'# '
 
@@ -107,7 +111,14 @@ class Board:
         self.log.close()
 
 
-def linux_start(board, check):
+def login(board, check):
+    check('Linux starts', board.expect(r'Linux version', 60))
+    check('login prompt', board.expect(r'login: ', 150))
+    board.type('root')
+    check('shell', board.expect(SHELL_PROMPT, 30))
+
+
+def no_fabric_start(board, check):
     """fabric=none: from SPL to a shell, and nothing there that could write."""
     check('SPL starts', board.expect(r'U-Boot SPL 20', 30))
     check('U-Boot starts from RAM', board.expect(r'U-Boot 20\S+-ram', 30))
@@ -116,19 +127,17 @@ def linux_start(board, check):
     check('U-Boot has no saveenv', 'Unknown command' in (board.expect(r'saveenv[^>]*' + UBOOT_PROMPT, 10) or ''))
     board.type('setenv fabric none; boot')
     check('U-Boot fetches the start script', board.expect(r'MYD-Y7Z020 from RAM', 60))
-    check('Linux starts', board.expect(r'Linux version', 60))
-    check('login prompt', board.expect(r'login: ', 150))
-    board.type('root')
-    check('shell', board.expect(SHELL_PROMPT, 30))
+    login(board, check)
     check('root file system is RAM', 'rootfs' in (board.run('mount') or ''))
     check('no panic timeout', board.run('cat /proc/sys/kernel/panic') == '0')
     disks = board.run("grep -vE 'major|^$|ram|loop' /proc/partitions; true")
     check('no disk, card or flash', disks == '')
     check('no device to write one', board.run('ls /dev | grep -E "^(mem|mtd|mmc|spidev)"; true') == '')
+    check('no register window', board.run('ls /dev | grep uio; true') == '')
 
 
-def no_fabric_start(board, check):
-    """A fabric that does not load must stop the start script."""
+def window_start(board, check):
+    """A fabric that does not load stops the script; the window by hand."""
     check('U-Boot stops at its prompt', board.stop_uboot())
     board.type('boot')
     check('U-Boot fetches the start script', board.expect(r'MYD-Y7Z020 from RAM', 30))
@@ -136,9 +145,20 @@ def no_fabric_start(board, check):
     check('stops when the fabric does not load', 'RAM start failed' in end)
     check('fabric image was fetched last', end.rfind("Filename 'fabric.bit'") > end.rfind("Filename 'rootfs.cpio.gz'") > 0)
     check('U-Boot prompt', board.expect(UBOOT_PROMPT, 10))
+    board.type('run enable_window && run start_linux')
+    login(board, check)
+    check('/dev/uio0', board.run('test -c /dev/uio0') is not None)
+    for number, (name, address, size) in enumerate(WINDOW):
+        folder = f'/sys/class/uio/uio0/maps/map{number}'
+        found = (board.run(f'cd {folder} && cat name addr size; cd') or '').split()
+        check(f'map{number}: {name} at {address:#x}, {size // 1024} KiB',
+              found[:1] == [name] and [int(value, 0) for value in found[1:]] == [address, size])
+    check('no fourth map', board.run('! test -e /sys/class/uio/uio0/maps/map3') is not None)
+    line = board.run('grep milan-chi /proc/interrupts') or ''
+    check('interrupt 61, level', re.search(r'\b61 Level\b', line))
 
 
-STARTS = {'linux': linux_start, 'no-fabric': no_fabric_start}
+STARTS = {'no-fabric': no_fabric_start, 'window': window_start}
 
 
 def main(images, logs, names):

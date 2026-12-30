@@ -23,15 +23,26 @@ drivers out. The start scripts are separate.
    `boot` fixes it.
 4. The start script fetches the kernel, the device tree and the RAM file
    system, then the fabric image, and loads the fabric. The fabric is last
-   because a debugger reset clears it.
+   because a debugger reset clears it. After a complete load the script
+   enables the fabric's register window in the device tree.
 5. Linux starts. Log in as root on the serial console, 115200 baud.
 
 If a file is missing or the fabric does not load, U-Boot stops at its prompt.
-Linux does not start then, because an access to an empty fabric hangs the ARM.
-To start without a fabric: `setenv fabric none; boot`.
+To start without a fabric: `setenv fabric none; boot`. The register window
+stays disabled then, because an access to a missing fabric hangs the ARM.
+
+Only U-Boot loads the fabric, and only as a whole: a complete load switches
+the level shifters and resets between ARM and fabric. Linux has no driver to
+load one. For a new fabric, start again.
 
 After a kernel panic the ARM halts and the fabric keeps running. The card
 image restarts after 5 seconds instead, which would clear the fabric.
+
+## The register window
+
+After a load the fabric's registers appear as `/dev/uio0`.
+[README-FABRIC.md](README-FABRIC.md) says how to use them, and what Linux must
+leave alone.
 
 ## Build
 
@@ -56,8 +67,9 @@ br2-external/scripts/test_ram_qemu.py <output dir>/images <log dir>
 ```
 
 The first checks both configurations and the start script for anything that
-could write a store. The second starts the target in QEMU up to a shell.
-QEMU proves neither the fabric, nor its interrupt, nor DHCP.
+could write a store. The second starts the target in QEMU up to a shell, once
+without and once with the register window. QEMU does not prove DHCP, the
+network in Linux, a fabric, an access to its registers, or its interrupt.
 
 ## How to change it
 
@@ -66,6 +78,7 @@ QEMU proves neither the fabric, nor its interrupt, nor DHCP.
 | packages, console, login | `configs/myd_y7z020_ram_defconfig` | this target |
 | kernel options | `board/myd-y7z020/ram/linux.fragment` | this target |
 | U-Boot options | `board/myd-y7z020/ram/uboot.fragment` | this target |
+| the fabric's register window | see [README-FABRIC.md](README-FABRIC.md) | programs that use `/dev/uio0` |
 | files to fetch, kernel arguments | `board/myd-y7z020/ram/boot.cmd` | this target |
 | device tree | `board/myd-y7z020/ram/dts/` | this target |
 | `linux.fragment`, `uboot.fragment`, `dts/`, `ps7_init_*` in `board/myd-y7z020/` | the same | both targets: test the card image too |
