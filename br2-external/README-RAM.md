@@ -1,10 +1,13 @@
 # Linux from RAM on the MYD-Y7Z020
 
-This target starts Linux without the SD card and cannot write the card, the
-eMMC or the QSPI flash. It is for tests on the bench: a debugger loads U-Boot
-into RAM, and U-Boot fetches everything else by TFTP over the ARM's own network
-port. As long as SW1 says JTAG, nothing of it is left after a reset or a power
-cycle.
+This target starts Linux without the SD card. The steps on this page do not
+write the card, the eMMC or the QSPI flash, and its U-Boot and Linux have no
+driver for them. Register writes typed at U-Boot's prompt still could: do not
+try them.
+
+It is for tests on the bench: a debugger loads U-Boot into RAM, and U-Boot
+fetches everything else by TFTP over the ARM's own network port. As long as SW1
+says JTAG, nothing of it is left after a reset or a power cycle.
 
 The SD card image ([README-RAUC.md](README-RAUC.md)) is a separate target. Both
 start from the same kernel and U-Boot options; this one then takes the storage
@@ -51,7 +54,7 @@ control host. Without one, start with `fabric none` as below.
 
 1. Connect the debugger, the serial console (115200 baud) and the ARM's own
    network socket. The sockets LINK1 and LINK2 belong to the fabric and do not
-   work here.
+   work here. (Names from the schematic, not yet checked on the board.)
 2. Let a TFTP server serve `$out/images`. U-Boot takes its address and the
    server's by DHCP. The DHCP server must answer by unicast, as most do: U-Boot
    never sees a broadcast answer.
@@ -70,16 +73,16 @@ control host. Without one, start with `fabric none` as below.
 4. Type in OpenOCD's console (`telnet localhost 4444`), with full paths:
 
    ```
-   zynq.ahb mdw 0xF800025C                    must show 0, see "SW1"
+   zynq.ahb mdw 0xF800025C                    ;# must show 0, see "SW1"
    targets zynq.cpu0
    halt
-   load_image <images>/u-boot-spl.bin 0 bin   into on-chip RAM, entry address 0
+   load_image <images>/u-boot-spl.bin 0 bin   ;# into on-chip RAM, entry address 0
    bp <address of board_init_r> 4 hw
-   resume 0                                   SPL sets up the DDR memory
+   resume 0                                   ;# SPL sets up the DDR memory
    wait_halt
    rbp all
    load_image <images>/u-boot.img 0x10000000 bin
-   resume                                     SPL starts U-Boot
+   resume                                     ;# SPL starts U-Boot
    ```
 
 5. U-Boot counts down 3 seconds. Leave it alone, and it fetches `boot.scr` and
@@ -106,12 +109,14 @@ commands have not been run on a board yet.
 | You see | It means |
 | --- | --- |
 | `Unsupported boot mode selected` | SW1 is wrong: power off, do not reset, see "SW1" |
+| `SPL: failed to boot from all boot devices` | `u-boot.img` is not in RAM at 0x10000000. It asks for a reset too: power off, do not reset, start again |
 | `tftpserverip/serverip has to be set` | no DHCP answer: no network, or the server answers by broadcast. Type the addresses |
 | `TFTP error`, then the prompt | the file is not on the server, or the server does not answer |
 | the row of `#` stands still | the server stopped half way, and U-Boot waits for ever. Press Ctrl-C and type `boot` |
 | `Command 'loadb' failed` | not a whole `.bit` file for the XC7Z020 |
 
-In all these cases Linux does not start and nothing is written.
+In all these cases Linux does not start. This target writes nothing. But if SW1
+was wrong, the card may have started before and written.
 
 Only U-Boot loads the fabric, and only as a whole: a complete load switches
 the level shifters and resets between ARM and fabric. Linux has no driver to
@@ -135,7 +140,9 @@ br2-external/scripts/test_ram_qemu.py $out/images <log dir>
 
 The first looks at the build: drivers, commands, device tree and start script
 against a list of what could reach a store, and whether the images belong to
-the files in this repository.
+this build and to the board's files in this repository. After a build that was
+stopped half way, run `make -C $out` again first: for U-Boot the check does not
+notice it.
 
 The second starts the images in QEMU with a card, an eMMC and a flash attached,
 and compares their content afterwards. One start is without a fabric. In the

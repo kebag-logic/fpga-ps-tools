@@ -3,15 +3,19 @@
 #   - no driver, command, device tree node or start script line in the lists
 #     below that reaches the SD card, the eMMC or a flash
 #   - none that loads a fabric under a running Linux
-#   - kernel, U-Boot, device tree and start script are the ones of this build,
-#     made from the files here
-# What the lists do not name, it does not see.
+#   - kernel, U-Boot, device tree, start script and RAM file system are the
+#     ones of this build, and the board's files here went into them
+# What the lists do not name, it does not see. In the file system it compares
+# names and content, not owners, modes and /dev.
 # usage: check-ram-target.sh <output directory>
 set -eu
 out=${1:?usage: check-ram-target.sh <output directory>}
 board=$(cd "$(dirname "$0")/../board/myd-y7z020" && pwd)
+buildroot=$board/../../../bsp/rootfs
 images=$out/images
 failed=0
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
 
 report() { # <PASS|FAIL> <text>
 	echo "$1  $2"
@@ -85,13 +89,19 @@ options_in() { # <file>; Linux and U-Boot quote differently
 	grep '^CONFIG_' "$1" | tr -d '"' | sort
 }
 
-# auto.conf holds the options that the last compilation really used
-must_be_compiled_in() { # <name> <build>
-	if [ "$(options_in "$2/.config")" = "$(options_in "$2/include/config/auto.conf")" ]; then
-		report PASS "$1: compiled with its .config"
+must_have_options() { # <text> <file> <file>
+	if [ "$(options_in "$2")" = "$(options_in "$3")" ]; then
+		report PASS "$1"
 	else
-		report FAIL "$1: .config was changed after the compilation"
+		report FAIL "$1: no, $2 has others"
 	fi
+}
+
+# The register tables for clocks, DDR and pins as compiled, one set for each
+# silicon version (_1_0 to _3_0). Their order follows the optimisation, so both
+# sides need the same one (-Os).
+ps7_tables() { # <object file>
+	"$out/host/bin/arm-linux-objdump" -s "$1" | awk '/^Contents/ { on = / \.data\.ps7_.*_[123]_0:/ } on'
 }
 
 must_be_disabled() { # <node>...
@@ -108,14 +118,18 @@ must_be_disabled() { # <node>...
 must_be_off Linux "$linux" MMC MTD SPI SCSI ATA USB_STORAGE DEVMEM FPGA MODULES
 must_be_on Linux "$linux" UIO UIO_PDRV_GENIRQ
 must_follow Linux "$linux" "$board/ram/linux.fragment"
-must_be_compiled_in Linux "$linux"
+# The kernel carries the options it was compiled with
+"$linux/scripts/extract-ikconfig" "$images/zImage" >"$scratch/linux.config" || true
+must_have_options "Linux: zImage was compiled with .config" "$linux/.config" "$scratch/linux.config"
 must_be_off U-Boot "$uboot" MMC SPL_MMC ZYNQ_QSPI ZYNQ_SPI SOFT_SPI SPL_SPI MTD_RAW_NAND \
 	MTD_NOR_FLASH CMD_SF CMD_SPI CMD_MTD USB DFU EFI_LOADER CMD_SAVEENV ENV_REDUNDANT \
 	ENV_IS_IN_MMC ENV_IS_IN_FAT ENV_IS_IN_EXT4 ENV_IS_IN_SPI_FLASH ENV_IS_IN_NAND \
 	ENV_IS_IN_FLASH ENV_IS_IN_UBI ZYNQ_ENV_IN_MMC CMD_FPGA_LOADP CMD_FPGA_LOADBP
 must_be_on U-Boot "$uboot" ENV_IS_NOWHERE CMD_FPGA FPGA_ZYNQPL
 must_follow U-Boot "$uboot" "$board/ram/uboot.fragment"
-must_be_compiled_in U-Boot "$uboot"
+# U-Boot does not. auto.conf only tells what the last compilation began with:
+# after one that was stopped half way, u-boot.img can still be an older one
+must_have_options "U-Boot: the last compilation began with .config" "$uboot/.config" "$uboot/include/config/auto.conf"
 
 must_be_disabled /axi/mmc@e0100000 /axi/mmc@e0101000 \
 	/axi/spi@e0006000 /axi/spi@e0007000 /axi/spi@e000d000 \
@@ -127,10 +141,10 @@ must_be_disabled /axi/mmc@e0100000 /axi/mmc@e0101000 \
 # header of 72 bytes
 if ! script=$(tail -c +73 "$images/boot.scr" | grep -v '^[[:space:]]*#'); then
 	report FAIL "boot.scr: no start script in it"
-elif echo "$script" | grep -nE 'saveenv|env +save|mmc|panic=|erase|protect +off|(^|[^a-z])(sf|sspi|mtd|nand|ubi|usb|dfu) |mw(\.[bwl])? '; then
-	report FAIL "boot.scr: the lines above touch a store or a register, or set a panic timeout"
+elif echo "$script" | grep -nE 'saveenv|env[[:space:]]+save|mmc|panic=|erase|protect[[:space:]]+off|(^|[^a-z])(sf|sspi|mtd|nand|ubi|usb|dfu|mw|cp|nm|mm|go)(\.[bwlq])?[[:space:]]'; then
+	report FAIL "boot.scr: the lines above can touch a store or a register, or set a panic timeout"
 else
-	report PASS "boot.scr: no store, no register write, no panic timeout"
+	report PASS "boot.scr: none of the listed commands for a store or a register, no panic timeout"
 fi
 if tail -c +73 "$images/boot.scr" | cmp -s - "$board/ram/boot.cmd"; then
 	report PASS "boot.scr holds boot.cmd"
@@ -148,4 +162,29 @@ must_be_same "zImage is from this build" "$images/zImage" "$linux/arch/arm/boot/
 must_be_same "u-boot.img is from this build" "$images/u-boot.img" "$uboot/u-boot.img"
 must_be_same "u-boot-spl.bin is from this build" "$images/u-boot-spl.bin" "$uboot/spl/u-boot-spl.bin"
 must_be_same "u-boot-spl is from this build" "$images/u-boot-spl" "$uboot/spl/u-boot-spl"
+
+"$out/host/bin/arm-linux-gcc" -Os -w -fdata-sections -I "$uboot/board/xilinx/zynq" \
+	-c -o "$scratch/ps7.o" "$board/ps7_init_uboot.c" || true
+tables=$(ps7_tables "$scratch/ps7.o" 2>/dev/null)
+if [ -n "$tables" ] && [ "$tables" = "$(ps7_tables "$uboot/spl/board/xilinx/zynq/ps_init_gpl.o")" ]; then
+	report PASS "SPL was compiled with the ps7_init tables here"
+else
+	report FAIL "SPL was not compiled with the ps7_init tables here: run make uboot-rebuild"
+fi
+
+# While it packs, Buildroot adds /init and /var/www, empties /run and leaves
+# out its warning file
+root=$scratch/root
+mkdir "$root"
+gzip -dc "$images/rootfs.cpio.gz" |
+	(cd "$root" && cpio -id --quiet --no-absolute-filenames -f 'dev/*') || true
+others=$(diff -r --no-dereference "$root" "$out/target" 2>&1 |
+	grep -vxE "Only in ($root: init|$root/var: www|$out/target/(dev|run): .*|$out/target: THIS_IS_NOT_YOUR_ROOT_FILESYSTEM)") || true
+if [ -z "$others" ]; then
+	report PASS "rootfs.cpio.gz holds the files of this build"
+else
+	report FAIL "rootfs.cpio.gz does not hold the files of this build:"
+	echo "$others" | head -n 5
+fi
+must_be_same "rootfs.cpio.gz has Buildroot's /init" "$root/init" "$buildroot/fs/cpio/init"
 exit $failed
