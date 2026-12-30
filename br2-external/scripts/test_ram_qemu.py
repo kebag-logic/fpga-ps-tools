@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Start the RAM target in QEMU with a card, an eMMC and a QSPI flash attached.
+
+usage: test_ram_qemu.py <images directory> <log directory> [no-fabric|window]
+
+QEMU stands in for the debugger: it puts u-boot-spl.bin and u-boot.img into
+RAM and starts SPL in JTAG boot mode. Its built-in TFTP server stands in for
+the server on the bench. Two starts, both by default:
+
+  no-fabric  with fabric=none: must reach a shell, without /dev/uio0
+  window     with the default fabric.bit: QEMU has no fabric to load, so the
+             start script must stop at the U-Boot prompt. The test then types
+             the script's last two steps itself: Linux must show the register
+             window as /dev/uio0, and a program that follows README-FABRIC.md
+             must get interrupt 61
+
+It proves that these starts, as typed here, leave card, eMMC and flash as they
+were (their hashes are compared at the end), and that Linux shows no disk. It
+does not prove that no command could write them; check-ram-target.sh looks at
+the drivers. It takes any images it is given: check-ram-target.sh tells whether
+they are the ones of this repository.
+
+Not proven here:
+  - DHCP: QEMU answers by broadcast, which U-Boot's Ethernet driver drops, so
+    the test sets the addresses
+  - the network in Linux: QEMU's PHY has another address than the board's
+  - loading a fabric, the start script's own way on after a good load, and any
+    access to the registers
+  - the interrupt's way from the fabric to the ARM: the test raises the input
+    of the ARM's interrupt controller itself
+  - the second CPU, the debugger's own steps, and the PHY reset on MIO7
+"""
+import hashlib
+import json
+import os
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+UBOOT_IMG_ADDR = 0x10000000  # CONFIG_SPL_LOAD_FIT_ADDRESS
+SERVED = ('boot.scr', 'zImage', 'zynq-myd-y7z020-ram.dtb', 'rootfs.cpio.gz')
+NETWORK = 'net=192.0.2.0/24,host=192.0.2.1'  # inside QEMU only, addresses as in bsp/README.md
+ADDRESSES = 'setenv ipaddr 192.0.2.50; setenv serverip 192.0.2.1'
+STORES = (  # name, size in MiB, how QEMU attaches it, the controller it must end up on
+    ('card', 64, 'if=sd,index=0', 'generic-sdhci'),
+    ('eMMC', 64, 'if=sd,index=1', 'generic-sdhci'),
+    ('QSPI flash', 16, 'if=mtd,index=8', 'xlnx.ps7-qspi'),  # 0 to 7 are on the plain SPI ports
+)
+WINDOW = (('csr', 0x90000000, 0x10000), ('mbx', 0x90100000, 0x8000), ('chi', 0x90120000, 0x1000))
+UBOOT_PROMPT = r'Borek> '
+SHELL_PROMPT = r'# '
+
+
+def sha256(path):
+    with open(path, 'rb') as file:
+        return hashlib.file_digest(file, 'sha256').hexdigest()
+
+
+class Port:
+    """A line-by-line connection to one of QEMU's control ports."""
+
+    def __init__(self):
+        ours, self.qemu_end = socket.socketpair()
+        self.stream = ours.makefile('rw')
+
+    def ask(self, line):
+        self.stream.write(line + '\n')
+        self.stream.flush()
+        return self.stream.readline()
+
+
+class Board:
+    """One QEMU, its serial console, its stores and its interrupt input."""
+
+    def __init__(self, images, work, log):
+        tftp = os.path.join(work, 'tftp')
+        os.makedirs(tftp)
+        for name in SERVED:
+            shutil.copy(os.path.join(images, name), tftp)
+        open(os.path.join(tftp, 'fabric.bit'), 'wb').write(b'not a fabric image')
+        spl = os.path.join(images, 'u-boot-spl.bin')
+        uboot = os.path.join(images, 'u-boot.img')
+        self.stores = {}
+        drives = []
+        for name, size, attach, _ in STORES:
+            path = os.path.join(work, name.replace(' ', '-') + '.img')
+            with open(path, 'wb') as file:
+                file.write(os.urandom(size << 20))
+            self.stores[path] = sha256(path)
+            drives += ['-drive', f'file={path},format=raw,{attach}']
+        self.monitor, self.inputs = Port(), Port()
+        ends = [port.qemu_end.fileno() for port in (self.monitor, self.inputs)]
+        self.log = open(log, 'wb')
+        self.text = ''
+        # One CPU: without a BootROM, QEMU would start SPL on the second one too
+        self.qemu = subprocess.Popen(
+            ['qemu-system-arm', '-M', 'xilinx-zynq-a9,boot-mode=jtag', '-smp', '1', '-m', '512M',
+             '-display', 'none', '-no-reboot', '-nic', f'user,{NETWORK},tftp={tftp}',
+             '-serial', 'null', '-serial', 'stdio', *drives,
+             '-chardev', f'socket,id=monitor,fd={ends[0]}', '-mon', 'chardev=monitor,mode=control',
+             '-chardev', f'socket,id=inputs,fd={ends[1]}', '-qtest', 'chardev:inputs',
+             '-qtest-log', 'none', '-accel', 'tcg',
+             '-device', f'loader,file={uboot},addr={UBOOT_IMG_ADDR:#x},force-raw=on',
+             '-device', f'loader,file={spl},addr=0,force-raw=on,cpu-num=0'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, pass_fds=ends)
+        for port in (self.monitor, self.inputs):
+            port.qemu_end.close()
+        self.monitor.stream.readline()  # QEMU's greeting
+        self.query('qmp_capabilities')
+
+    def query(self, command, **arguments):
+        """Ask QEMU's monitor; return the answer."""
+        answer = json.loads(self.monitor.ask(json.dumps({'execute': command, 'arguments': arguments})))
+        while 'event' in answer:
+            answer = json.loads(self.monitor.stream.readline())
+        return answer['return']
+
+    def stores_attached(self):
+        """True if every store sits on the controller that STORES names."""
+        chips = {block['inserted']['file']: block.get('qdev') for block in self.query('query-block')
+                 if 'inserted' in block}
+        for path, (*_, controller) in zip(self.stores, STORES):
+            if not chips.get(path):
+                return False
+            bus = self.query('qom-get', path=chips[path], property='parent_bus')
+            if self.query('qom-get', path=os.path.dirname(bus), property='type') != controller:
+                return False
+        return True
+
+    def stores_unchanged(self):
+        return all(sha256(path) == before for path, before in self.stores.items())
+
+    def interrupt_line(self, level):
+        """Drive the ARM's interrupt 61 (shared interrupt 29), as the fabric would."""
+        return self.inputs.ask(f'set_irq_in gic unnamed-gpio-in 29 {level}').startswith('OK')
+
+    def expect(self, pattern, seconds):
+        """Wait for pattern; return the text up to its end, or None."""
+        end = time.time() + seconds
+        while time.time() < end:
+            match = re.search(pattern, self.text)
+            if match:
+                seen, self.text = self.text[:match.end()], self.text[match.end():]
+                return seen
+            if select.select([self.qemu.stdout], [], [], 0.5)[0]:
+                data = os.read(self.qemu.stdout.fileno(), 65536)
+                if not data:
+                    return None
+                self.log.write(data)
+                self.log.flush()
+                self.text += data.decode(errors='replace').replace('\r', '')
+        return None
+
+    def stop_uboot(self):
+        """Stop the automatic start at the U-Boot prompt and set the addresses."""
+        if self.expect(r'stop autoboot', 30) is None:
+            return None
+        self.type('')
+        self.expect(UBOOT_PROMPT, 10)
+        self.type(ADDRESSES)
+        return self.expect(UBOOT_PROMPT, 10)
+
+    def type(self, line):
+        self.qemu.stdin.write(line.encode() + b'\n')
+        self.qemu.stdin.flush()
+
+    def run(self, command, seconds=20):
+        """Run a shell command; return its output, or None if it failed."""
+        self.type(f'echo BEGIN; {command}; echo "END=$?"')
+        seen = self.expect(r'\nBEGIN\n(.*\n)*?END=\d+\n', seconds)
+        self.expect(SHELL_PROMPT, seconds)
+        if seen is None or not seen.endswith('END=0\n'):
+            return None
+        return seen.split('\nBEGIN\n', 1)[1].rsplit('END=', 1)[0].strip()
+
+    def close(self):
+        self.qemu.kill()
+        self.qemu.wait()
+        self.log.close()
+
+
+def login(board, check):
+    check('Linux starts', board.expect(r'Linux version', 60))
+    check('login prompt', board.expect(r'login: ', 150))
+    board.type('root')
+    check('shell', board.expect(SHELL_PROMPT, 30))
+
+
+def no_fabric_start(board, check):
+    """fabric=none: from SPL to a shell, with no disk and no register window."""
+    check('SPL starts', board.expect(r'U-Boot SPL 20', 30))
+    check('U-Boot starts from RAM', board.expect(r'U-Boot 20\S+-ram', 30))
+    check('U-Boot stops at its prompt', board.stop_uboot())
+    board.type('saveenv')
+    check('U-Boot has no saveenv', 'Unknown command' in (board.expect(r'saveenv[^>]*' + UBOOT_PROMPT, 10) or ''))
+    board.type('setenv fabric none; boot')
+    check('U-Boot fetches the start script', board.expect(r'MYD-Y7Z020 from RAM', 60))
+    login(board, check)
+    check('root file system is RAM', (board.run('grep " / " /proc/mounts') or '').startswith('rootfs / '))
+    check('no panic timeout', board.run('cat /proc/sys/kernel/panic') == '0')
+    disks = board.run("grep -vE 'major|^$|ram|loop' /proc/partitions; true")
+    check('no disk, card or flash', disks == '')
+    check('no /dev/mem, no raw flash or SPI device', board.run('ls /dev | grep -E "^(mem|mtd|mmc|spidev)"; true') == '')
+    node = '/proc/device-tree/axi/milan-chi@90000000/status'
+    check('register window is there and disabled', (board.run(f'cat {node}; echo') or '').startswith('disabled'))
+    check('no /dev/uio0', board.run('ls /dev | grep uio; true') == '')
+
+
+def window_start(board, check):
+    """A fabric that does not load stops the script; the window by hand."""
+    check('U-Boot stops at its prompt', board.stop_uboot())
+    board.type('boot')
+    check('U-Boot fetches the start script', board.expect(r'MYD-Y7Z020 from RAM', 30))
+    end = board.expect(r'RAM start failed|Linux version', 60) or ''
+    check('stops when the fabric does not load', "Command 'loadb' failed" in end and 'RAM start failed' in end)
+    check('fabric image was fetched last', end.rfind("Filename 'fabric.bit'") > end.rfind("Filename 'rootfs.cpio.gz'") > 0)
+    check('U-Boot prompt', board.expect(UBOOT_PROMPT, 10))
+    board.type('run enable_window && run start_linux')
+    login(board, check)
+    check('/dev/uio0', board.run('test -c /dev/uio0') is not None)
+    for number, (name, address, size) in enumerate(WINDOW):
+        folder = f'/sys/class/uio/uio0/maps/map{number}'
+        found = (board.run(f'cd {folder} && cat name addr size; cd') or '').split()
+        check(f'map{number}: {name} at {address:#x}, {size // 1024} KiB',
+              found[:1] == [name] and [int(value, 0) for value in found[1:]] == [address, size])
+    check('no fourth map', board.run('! test -e /sys/class/uio/uio0/maps/map3') is not None)
+    line = board.run('grep milan-chi /proc/interrupts') or ''
+    check('interrupt 61, level', re.search(r'\b61 Level\b', line))
+    interrupts(board, check)
+
+
+def interrupts(board, check):
+    """Follow README-FABRIC.md, "The interrupt". The line is high before anybody opens the file."""
+    arm = "printf '\\1\\0\\0\\0' >&3"
+    # Read 4 bytes, but for 2 seconds at most. 4: an interrupt came, 0: time-out
+    wait = '(dd bs=4 count=1 <&3 >/tmp/got & sleep 2; kill $!) 2>/dev/null; wc -c </tmp/got'
+    check('interrupt line is high', board.interrupt_line(1))
+    line = board.run('grep milan-chi /proc/interrupts') or ''
+    check('Linux took it once and switched it off', re.search(r':\s+1\s', line))
+    board.run('exec 3<>/dev/uio0')
+    check('a program that only waits gets nothing', board.run(wait) == '0')
+    board.run(arm)
+    check('a program that arms first gets it', board.run(wait) == '4')
+    board.interrupt_line(0)  # served
+    board.run(arm)
+    check('nothing more once it is served', board.run(wait) == '0')
+    board.interrupt_line(1)
+    check('the next interrupt comes', board.run(wait) == '4')
+
+
+STARTS = {'no-fabric': no_fabric_start, 'window': window_start}
+
+
+def main(images, logs, names):
+    os.makedirs(logs, exist_ok=True)
+    failed = 0
+    for name in names:
+        def check(what, ok):
+            nonlocal failed
+            failed += not ok
+            print(f'{"PASS" if ok else "FAIL"}  {name}: {what}', flush=True)
+        with tempfile.TemporaryDirectory(prefix='ram-qemu-', dir=logs) as work:
+            board = Board(images, work, os.path.join(logs, f'ram-qemu-{name}.log'))
+            try:
+                check('card, eMMC and flash are attached', board.stores_attached())
+                STARTS[name](board, check)
+            finally:
+                board.close()
+            check('card, eMMC and flash are unchanged', board.stores_unchanged())
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3:] or list(STARTS)))

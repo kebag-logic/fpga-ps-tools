@@ -1,0 +1,51 @@
+# RAM target, on top of ../uboot.fragment. scripts/check-ram-target.sh checks
+# the result.
+
+# The banner tells this U-Boot apart from the card's
+CONFIG_LOCALVERSION="-ram"
+
+# Fetch the start script by TFTP. The addresses come by DHCP, unless ipaddr
+# and serverip were set at the prompt. On an error U-Boot stops at the prompt.
+CONFIG_BOOTCOMMAND="test -n ${serverip} || dhcp; tftpboot ${scriptaddr} boot.scr && source ${scriptaddr}"
+
+# The environment lives in RAM only: every start uses the built-in one
+CONFIG_ENV_IS_NOWHERE=y
+# CONFIG_ENV_IS_IN_MMC is not set
+# CONFIG_ENV_REDUNDANT is not set
+# CONFIG_CMD_SAVEENV is not set
+
+# Whole fabric images only: a partial load leaves the bus to the fabric off
+# CONFIG_CMD_FPGA_LOADP is not set
+# CONFIG_CMD_FPGA_LOADBP is not set
+
+# No SD card and no eMMC
+# CONFIG_MMC is not set
+
+# No QSPI flash and no other flash. The Zynq platform forces the SPI and MTD
+# core code on; without a controller driver it reaches no chip.
+# CONFIG_ZYNQ_QSPI is not set
+# CONFIG_ZYNQ_SPI is not set
+# CONFIG_SPL_SPI is not set
+# CONFIG_SPL_SPI_FLASH_SUPPORT is not set
+# CONFIG_CMD_SF is not set
+# CONFIG_CMD_MTD is not set
+# CONFIG_CMD_MTDPARTS is not set
+# CONFIG_CMD_UBI is not set
+
+# No writes to a file system
+# CONFIG_CMD_EXT4_WRITE is not set
+# CONFIG_EXT4_WRITE is not set
+# CONFIG_FAT_WRITE is not set
+
+# No USB disk, no download over USB
+# CONFIG_USB is not set
+# CONFIG_DFU_RAM is not set
+# CONFIG_CMD_DFU is not set
+# CONFIG_CMD_THOR_DOWNLOAD is not set
+
+# EFI would keep its variables in a file on a disk
+# CONFIG_EFI_LOADER is not set
+
+# No standard boot methods: they search disks, and the start script is the
+# only way to start here
+# CONFIG_BOOTSTD is not set
