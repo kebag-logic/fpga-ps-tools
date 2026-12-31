@@ -101,8 +101,9 @@ then the fabric, and loads it. The fabric is last because a debugger reset
 clears it. Only after a complete load does the script enable the fabric's
 register window in the device tree: an access to a missing fabric hangs the ARM.
 
-The order of the debugger's steps was tried over QEMU's debug port. The OpenOCD
-commands have not been run on a board yet.
+Fetching files by TFTP has been tried with QEMU's server, but not on a board.
+RAM boot has been checked on a board using debugger loading for the first
+loaders and serial transfers for Linux. That does not validate this TFTP path.
 
 ## If it does not start
 
