@@ -44,9 +44,9 @@ if args.cmdline:
     boot = args.bootargs.read_text().split()
     effective = args.cmdline.read_text().split()
     expected = boot + policy
-    keys = [word.split("=", 1)[0] for word in expected]
+    keys = [word.split("=", 1)[0].replace("-", "_") for word in expected]
     if (len(keys) != len(set(keys)) or any(word in keys for word in
-            ("earlycon", "debug", "--")) or effective != expected):
+            ("earlycon", "debug", "__", "ignore_loglevel", "printk.ignore_loglevel" )) or effective != expected):
         errors.append("effective arguments differ, repeat a key, or enable early/debug output")
     if len(" ".join(expected).encode()) >= 1024:
         errors.append("effective arguments exceed the ARM command-line buffer")
@@ -58,6 +58,8 @@ if args.sysroot:
         actual = (args.sysroot / name).read_text().strip()
         if actual.lstrip("0") != wanted.lstrip("0"):
             errors.append(name + ": unexpected live mask " + actual)
+    if (args.sysroot / "sys/module/printk/parameters/ignore_loglevel").read_text().strip() != "N":
+        errors.append("live ignore_loglevel is enabled")
     if (args.sysroot / "proc/sys/kernel/printk").read_text().split()[0] != "4":
         errors.append("live console loglevel is not 4")
 if errors:

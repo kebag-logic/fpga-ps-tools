@@ -4,14 +4,20 @@ The shared profile is optional for RAM and card builds. Existing targets are
 unchanged. Use a new output directory; keep previously tested images intact.
 RAM retains its storage restrictions; card retains its update behavior.
 
-Follow README-RAM.md or README-RAUC.md through configuration, then run:
+From a fresh clone, initialize the build system and choose a new output first:
 
 ```
+git submodule update --init bsp/rootfs
+out=$PWD/build-rt
+make -C bsp/rootfs O="$out" BR2_EXTERNAL="$PWD/br2-external" myd_y7z020_ram_defconfig
 python3 br2-external/scripts/configure-rt.py "$out"
 make -C "$out" olddefconfig
 make -C "$out" -j4
 python3 br2-external/scripts/check-rt-config.py "$out/build/linux-7.1.13/.config"
 ```
+
+For a card image, replace the defconfig command with README-RAUC.md’s
+configuration step using the same new `$out` and its test signing keys.
 
 Both targets append `board/myd-y7z020/rt/linux.fragment` after board fragments.
 Each option has its reason in that file. Changes require new outputs and
@@ -39,7 +45,8 @@ python3 check-rt-config.py kernel.config --bootargs bootargs.txt --cmdline cmdli
 ```
 
 The checker requires an exact ordered match, rejects duplicate keys, and checks
-live isolation, default IRQ affinity and console loglevel. Loglevel 4 retains
+live isolation, default IRQ affinity, console loglevel and ignore_loglevel.
+Dash and underscore spellings of keys are equivalent; console overrides fail. Loglevel 4 retains
 kernel errors. Isolation is a kernel default, not application deployment:
 thread priorities, IRQ assignments and callback affinity need a separate
 application-specific setup and read-back. No runtime service is installed.
