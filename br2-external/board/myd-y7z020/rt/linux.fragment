@@ -1,0 +1,40 @@
+# Shared by the optional RAM and card RT builds; applied after board fragments.
+# Expose the RT choice on ARM.
+CONFIG_EXPERT=y
+# Thread eligible interrupts and use sleeping priority-inheritance locks.
+CONFIG_PREEMPT_RT=y
+# Page eviction must not introduce storage waits into control work.
+# CONFIG_SWAP is not set
+# Keep the existing 100 Hz tick: high-resolution timers supply timed wakeups;
+# raising HZ adds periodic work and does not establish a latency bound.
+CONFIG_HZ_100=y
+# Sleep with the tick stopped on idle CPUs, without full-dynticks overhead.
+CONFIG_NO_HZ_IDLE=y
+# Multiple runnable control threads make full dynticks an unproven benefit.
+# CONFIG_NO_HZ_FULL is not set
+# Timed waits must not depend on the 100 Hz tick.
+CONFIG_HIGH_RES_TIMERS=y
+# Permit CPU1 exclusion from ordinary scheduler load balancing.
+CONFIG_CPU_ISOLATION=y
+# Expose callback offloading independently of full dynticks.
+CONFIG_RCU_EXPERT=y
+# Move CPU1 callbacks to threads that the runtime setup pins to CPU0.
+CONFIG_RCU_NOCB_CPU=y
+# Keep bootloader root/device arguments, adding the RT CPU policy.
+CONFIG_CMDLINE_EXTEND=y
+# CPU0 handles ordinary IRQs; CPU1 is reserved and its callbacks offloaded.
+CONFIG_CMDLINE="isolcpus=domain,managed_irq,1 irqaffinity=0 rcu_nocbs=1 quiet loglevel=4"
+# Retain the existing non-group scheduler; do not add RT cgroup throttling.
+# CONFIG_RT_GROUP_SCHED is not set
+# Symbols cost build space, not runtime latency; omit them from this image.
+CONFIG_DEBUG_INFO_NONE=y
+# Disable instrumentation that adds runtime work; diagnosis uses its own file.
+# CONFIG_FTRACE is not set
+# Disable lock proving in the normal image.
+# CONFIG_PROVE_LOCKING is not set
+# Disable sleeping-context checks in the normal image.
+# CONFIG_DEBUG_ATOMIC_SLEEP is not set
+# Disable preemption checks in the normal image.
+# CONFIG_DEBUG_PREEMPT is not set
+# Disable rtmutex debugging in the normal image.
+# CONFIG_DEBUG_RT_MUTEXES is not set
