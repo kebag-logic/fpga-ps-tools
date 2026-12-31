@@ -55,5 +55,4 @@ Compare two empty builds, recording sources and environment. Boot the outputs
 in QEMU to login and the enabled UIO window, inspect the full kernel log for
 faults, and repeat with the diagnosis build. Plant missing RT/isolation options
 and wrong boot words to check rejection. QEMU proves functional behavior only;
-it gives no latency, physical interrupt-routing or fabric evidence. Board
-measurement requires a separate approved protocol and authorization.
+it gives no latency, physical interrupt-routing or fabric evidence. Latency can only be judged by a measurement on the board.
