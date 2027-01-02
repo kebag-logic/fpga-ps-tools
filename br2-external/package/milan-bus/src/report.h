@@ -10,6 +10,11 @@
 __attribute__((format(printf, 1, 2)))
 void report(const char *format, ...);
 
+// One line from a thread beside the loop: in one piece, not through stdout, whose
+// lock the loop could then have to wait for.
+__attribute__((format(printf, 1, 2)))
+void report_aside(const char *format, ...);
+
 // The text of a refusal, for a check to return. Valid until the next one.
 __attribute__((format(printf, 1, 2)))
 const char *refusal(const char *format, ...);

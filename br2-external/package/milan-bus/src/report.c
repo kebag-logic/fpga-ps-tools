@@ -29,6 +29,23 @@ void report(const char *format, ...)
 	va_end(list);
 }
 
+void report_aside(const char *format, ...)
+{
+	char text[300];
+	va_list list;
+
+	va_start(list, format);
+	int used = vsnprintf(text, sizeof(text) - 1, format, list);
+	va_end(list);
+	if (used < 0)
+		return;
+	if ((size_t)used > sizeof(text) - 2)
+		used = sizeof(text) - 2;
+	text[used++] = '\n';
+	if (write(STDOUT_FILENO, text, (size_t)used) < 0)
+		return;		// nobody is left to tell
+}
+
 const char *refusal(const char *format, ...)
 {
 	static char text[200];

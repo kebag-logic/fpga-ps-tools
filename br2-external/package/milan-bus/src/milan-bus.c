@@ -3,8 +3,8 @@
 // milan-bus.c: the control loop as a Linux program, without a protocol yet.
 //
 // It attaches to the fabric and runs the layer's own loop, which counts the
-// mailbox's centiseconds. The control firmware takes the place of that counter
-// when its saved state has a back end, too.
+// mailbox's centiseconds. The control firmware takes the place of that counter;
+// only then is there a state to save, and saved_state.c gets its caller.
 
 #include <errno.h>
 #include <inttypes.h>
