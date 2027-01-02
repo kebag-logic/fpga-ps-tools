@@ -115,6 +115,7 @@ loaders and serial transfers for Linux. That does not validate this TFTP path.
 | `TFTP error`, then the prompt | the file is not on the server, or the server does not answer |
 | the row of `#` stands still | the server stopped half way, and U-Boot waits for ever. Press Ctrl-C and type `boot` |
 | `Command 'loadb' failed` | not a whole `.bit` file for the XC7Z020 |
+| `Fabric not ready` | the file was loaded, but the level shifters, a reset or FCLK0 are not as the fabric needs them. Power off |
 
 In all these cases Linux does not start. This target writes nothing. But if SW1
 was wrong, the card may have started before and written.
@@ -128,7 +129,8 @@ image restarts after 5 seconds instead, which would clear the fabric.
 
 ## The register window
 
-After a load the fabric's registers appear as `/dev/uio0`.
+After a load the fabric's registers appear as `/dev/uio0`, and `milan-window`
+says whether they are right.
 [README-FABRIC.md](README-FABRIC.md) says how to use them, and what Linux must
 leave alone.
 
@@ -137,6 +139,7 @@ leave alone.
 ```
 br2-external/scripts/check-ram-target.sh $out
 br2-external/scripts/test_ram_qemu.py $out/images <log dir>
+br2-external/scripts/test_milan_window.py
 ```
 
 The first looks at the build: drivers, commands, device tree and start script
@@ -150,6 +153,9 @@ and compares their content afterwards. One start is without a fabric. In the
 other the fabric does not load, because QEMU has none; the test then types the
 script's last two steps itself and follows README-FABRIC.md up to two
 interrupts.
+
+The third needs no build. It tries `milan-window` on the PC against files, one
+planted fault at a time.
 
 Not proven by QEMU: DHCP, the network in Linux, a fabric and its load, the
 script's own way on after a good load, an access to the registers, the

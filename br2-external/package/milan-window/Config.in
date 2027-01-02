@@ -1,0 +1,5 @@
+config BR2_PACKAGE_MILAN_WINDOW
+	bool "milan-window"
+	help
+	  Reads the fabric's register window through /dev/uio0 and says
+	  whether it is right. It only reads. See README-FABRIC.md.

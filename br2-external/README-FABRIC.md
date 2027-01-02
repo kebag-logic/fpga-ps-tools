@@ -19,13 +19,41 @@ The device tree has one node for it, `milan-chi@90000000`, compatible
 
 Map number N with `mmap` at offset N x 4096.
 
+The node also carries `fabric-crc32` and `fabric-size`: crc32 and length of the
+file that U-Boot loaded. The start script writes them in the line that enables
+the node.
+
 This takes `CONFIG_UIO`, `CONFIG_UIO_PDRV_GENIRQ` and, on the kernel command
 line, `uio_pdrv_genirq.of_id=kebag-logic,milan-chi`.
+
+## The first look: `milan-window`
+
+`milan-window` reads the window and says `GOOD`, `STOP` with the reason, or
+`NO WINDOW`. Without such a last line there is no verdict. It writes nothing:
+`/dev/uio0` is opened and mapped read only.
+
+1. Before the first read it checks name, address, size and offset of the three
+   maps, that there is no fourth, that `/dev/uio0` is this device, and that the
+   node has the record of a load.
+2. It prints each register's name before the first read of it, so after a hang
+   the last line names the read.
+3. For 60 s it compares `NOW_MS` with the ARM's clock (0.1 %), then it reads
+   1,000,000 times in turn and prints the slowest read.
+4. IDs must have their fixed values; `VERSION`, `CHI_BUILD` and `RST_EPOCH` must
+   not change; changes of `MAC_STATUS` are counted; no interrupt may come.
+
+It prints `CHI_BUILD` and the record of the loaded file. The two are not bound
+to each other: nothing in it proves that the running fabric is that file.
 
 ## The interrupt
 
 IRQF2P[0]: GIC interrupt 61, level, active high, `<0 29 4>` in the node.
 Interrupt 62 stays free for a second block.
+
+The kernel switches the interrupt on when it finds the node, before any program
+runs (`__uio_register_device` in `drivers/uio/uio.c` requests it). Opening or
+mapping `/dev/uio0` does not touch it. If the line is high at the start, the
+kernel takes the interrupt once and switches it off.
 
 1. Open `/dev/uio0` and `write` a 32-bit 1 to it. The kernel switches the line
    off at every interrupt and only this write switches it on again, so a
@@ -48,6 +76,9 @@ nothing on the way has a time-out.
 - The node is `disabled` in the device tree file. The start script enables it
   only after a successful load, so a start without a fabric has no
   `/dev/uio0`.
+- Behind the load the script checks that the level shifters are open, that no
+  reset goes to the fabric, and that FCLK0 is at 100 MHz and not throttled.
+  Open level shifters alone say nothing: SPL opens them before any load.
 - The script cannot tell what it loaded. Any complete file for the XC7Z020
   enables the window, also one without the bus port, and then the first access
   hangs. A file that was cut short should stop the script with `Timeout wait
@@ -56,6 +87,17 @@ nothing on the way has a time-out.
 - `RST_EPOCH` (`csr`, offset `0x720`) changes when the datapath was reset. A
   program attaches again when it changes, and after every load, even if the
   value is the same.
+
+What a wrong start does:
+
+| Start | Result | Why | Shown in QEMU |
+| --- | --- | --- | --- |
+| no fabric file | no `/dev/uio0`, `NO WINDOW`, nothing read | the node stays `disabled` (`ram/dts/xilinx/zynq-myd-y7z020-ram.dts`) | yes |
+| a load that fails | stops at the U-Boot prompt, no Linux | `load_fabric` in `ram/boot.cmd`: the node is enabled only after `fpga loadb` without an error; U-Boot reports one unless the chip says that it is configured (`zynq_load` in `drivers/fpga/zynqpl.c`) | only with an error at once; not a load that fails half way |
+| FCLK0 off or at another rate after the load | the same | `fabric_ready` in `ram/boot.cmd` | yes, with planted register values |
+| level shifters closed or a reset left on | the same | the same | yes, the same way |
+| node enabled by hand, without the record | `milan-window` says `STOP` before the first read | `cell()` in `milan-window.c` | no, in the test on a PC |
+| FCLK0 off or level shifters closed after Linux has started | **an access hangs the ARM** | no program can see it before. Nothing in this image does it: FCLK0 stays claimed, and Linux has no driver that loads a fabric | no |
 
 ## Clock and pins that Linux must leave alone
 
@@ -71,19 +113,20 @@ fabric design must connect both; `design_1.hwh` here does not.
 
 ## Not proven yet
 
-QEMU shows the node, the three maps, and that a program with the steps above
+QEMU shows the node, the three maps, that `milan-window` accepts them and stops
+at the first value (QEMU reads 0 there), and that a program with the steps above
 gets interrupt 61, also when it was raised before the program started. The test
 raises the input of the interrupt controller itself: QEMU has no fabric. The
 first test on a board has to show:
 
-- `ID` read after U-Boot's load and again after Linux has started, with the
-  rate of FCLK0 checked
+- `milan-window` says `GOOD` after U-Boot's load
 - two interrupts in Linux: the second one shows that the line was armed again
 
 ## How to change it
 
 | To change | Edit | It affects |
 | --- | --- | --- |
-| address, size, interrupt | `board/myd-y7z020/ram/dts/`, the same values in `scripts/test_ram_qemu.py` | every program that uses `/dev/uio0`; the fabric must change with it |
+| address, size, interrupt | `board/myd-y7z020/ram/dts/`, the same values in `scripts/test_ram_qemu.py` and `package/milan-window/` | every program that uses `/dev/uio0`; the fabric must change with it |
 | the name in `compatible` | `board/myd-y7z020/ram/dts/` and `of_id` in `board/myd-y7z020/ram/boot.cmd` | without the same name in both there is no `/dev/uio0` |
-| FCLK0, MIO7 | `ps7_init_*` and `dts/` in `board/myd-y7z020/` | the fabric, the USB PHY and the card image |
+| what `milan-window` reads | `regs[]` in its source, then `scripts/test_milan_window.py` | its verdict |
+| FCLK0, MIO7 | `ps7_init_*` and `dts/` in `board/myd-y7z020/`; the rate also in `fabric_ready` in `ram/boot.cmd` | the fabric, the USB PHY and the card image |
