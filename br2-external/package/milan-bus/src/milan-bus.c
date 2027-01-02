@@ -26,17 +26,18 @@
 // The loop owes an answer within its service step of 20 ms, CTRL_LOOP_T_SVC_MS,
 // which it reaches in ten passes. What our sleeps take from that:
 //
-// Busy: a rest is due after each 8 ms awake, so a step has three at most, 1.5 ms.
-// The ten passes keep 18.5 ms, 1.85 ms each; the layer plans them with a slice
-// of CTRL_LOOP_SLICE_US, 0.95 ms for one stream each way.
+// Busy: a rest is due after each 7.5 ms awake, so a step has three at most, 1.5 ms.
+// Ten passes of 1.85 ms and the rests are 20 ms. Ten passes that use the whole
+// share the layer gives them, 2 ms, are 21.5 ms: accepted while no protocol runs.
 #define RESTS_IN_A_STEP (1u + 1000u * CTRL_LOOP_T_SVC_MS / BUSY_MOST_US)
-_Static_assert(RESTS_IN_A_STEP * REST_US + CTRL_LOOP_SHARE_PASSES * CTRL_LOOP_SLICE_US <= 1000u * CTRL_LOOP_T_SVC_MS,
-	       "the rests break the service step of a busy loop");
-// An interrupt was lost: 12 ms asleep, then 8 ms of passes before a rest is due.
+#define STEP_US(pass_us) (CTRL_LOOP_SHARE_PASSES * (pass_us) + RESTS_IN_A_STEP * REST_US)
+_Static_assert(STEP_US(1850u) <= 1000u * CTRL_LOOP_T_SVC_MS, "passes of 1.85 ms break the service step");
+_Static_assert(STEP_US(CTRL_LOOP_SHARE_US) <= 21500u, "whole passes take more than the 21.5 ms that are accepted");
+// An interrupt was lost: 12 ms asleep, then 7.5 ms of passes before a rest is due.
 _Static_assert(1000u * BUS_WAIT_MOST_MS + BUSY_MOST_US <= 1000u * CTRL_LOOP_T_SVC_MS,
 	       "a rest falls into the service step behind a lost interrupt");
-// Others get more than the 5 % at which Linux would step in.
-_Static_assert(20u * REST_US > REST_US + BUSY_MOST_US, "Linux would stop the loop for 50 ms");
+// Others get the 5 % at which Linux would step in, with whole passes, too.
+_Static_assert(20u * REST_US >= REST_US + BUSY_MOST_US + CTRL_LOOP_SHARE_US, "Linux would stop the loop for 50 ms");
 
 static const char USAGE[] =
 	"usage: milan-bus (--image IDENTITY | --image-without-identity) [--seconds N]\n"

@@ -302,7 +302,7 @@ TEST_F(BusTest, TicksMergedByAFullRingAreAllCounted) {
     const uint16_t served_from = fabric->box->evt_tail;
     sleep_once();  // all is served before the first wait
     const unsigned records = static_cast<uint16_t>(fabric->box->evt_tail - served_from) / 4u;
-    EXPECT_LT(fabric->box->now_ms, 260u) << "more than two rests behind a long absence";
+    EXPECT_EQ(fabric->box->now_ms, 255u) << "more than one rest behind a long absence";
     EXPECT_EQ(centiseconds, 25u);
     EXPECT_LT(records, 25u) << "no record with a COUNT above 1: the case was not made";
 }
@@ -395,7 +395,7 @@ TEST_F(BusDeathTest, AWaitWithoutAPassIsRefused) {
 
 // ---- time for the threads below ----------------------------------------------
 
-constexpr uint32_t kRestUs = 500, kBusyMostUs = 8000, kServiceUs = 20000;
+constexpr uint32_t kRestUs = 500, kBusyMostUs = 7500, kServiceUs = 20000;
 
 // A module that is not ready leaves its frame in the ring, and the line stays high.
 TEST_F(BusTest, ARecordThatIsNotTakenDoesNotSpin) {
@@ -443,20 +443,75 @@ TEST_F(BusTest, ALoopWithoutAnEndOfWorkRests) {
     EXPECT_GT(slept * 20.0, static_cast<double>(fabric->linux_us - began));
 }
 
-// The layer plans its service step of 20 ms as ten passes. With the rests it
-// keeps it while a pass takes no more than 1.85 ms: 10 * 1.85 + 3 * 0.5 = 20.
+// The layer plans its service step of 20 ms as ten passes, 2 ms each. With three
+// rests of 0.5 ms it keeps it up to 1.85 ms, and 2 ms make 21.5: accepted, no more.
 TEST_F(BusTest, TenBusyPassesStayInTheServiceStep) {
-    for (uint32_t pass_us = 50; pass_us <= 1850; pass_us += 50) {
-        open_loop();
-        std::vector<uint64_t> starts;
-        for (int i = 0; i < 400; ++i) {
-            starts.push_back(fabric->linux_us);
+    for (const uint32_t away_us : {0u, 20000u, 1000000u}) {  // off the CPU before, for a thread above
+        for (uint32_t pass_us = 50; pass_us <= 2000; pass_us += 50) {
+            SCOPED_TRACE(std::to_string(away_us) + " us away, then passes of " + std::to_string(pass_us) + " us");
+            open_loop();
             ASSERT_EQ(bus_pass(), BUS_GO);
-            fabric_model_advance_us(fabric, pass_us);
+            fabric_model_advance_us(fabric, away_us);
+            std::vector<uint64_t> starts;
+            const uint32_t rests = busy_rests();
+            for (int i = 0; i < 400; ++i) {
+                starts.push_back(fabric->linux_us);
+                ASSERT_EQ(bus_pass(), BUS_GO);
+                fabric_model_advance_us(fabric, pass_us);
+            }
+            for (size_t i = 10; i < starts.size(); ++i) {
+                ASSERT_LE(starts[i] - starts[i - 10], pass_us <= 1850 ? kServiceUs : kServiceUs + 1500) << "from pass " << i - 10;
+            }
+            // The last stretch has no rest yet
+            EXPECT_GE(((busy_rests() - rests + 1) * kRestUs) * 20u, fabric->linux_us - starts[0]) << "less than 5 % for the others";
         }
-        for (size_t i = 10; i < starts.size(); ++i) {
-            ASSERT_LE(starts[i] - starts[i - 10], kServiceUs) << "passes of " << pass_us << " us, from pass " << i - 10;
+    }
+}
+
+// The line is held by a frame that is not taken, and each pass sends one: it was
+// served, so the wait arms, and returns at once. Such a wait is no sleep.
+TEST_F(BusTest, AWaitThatReturnsAtOncePaysNothing) {
+    open_loop();
+    takes_frames = false;
+    receive(1);
+    const uint8_t frame[82] = {0x91, 0xE0, 0xF0, 0x01, 0x00, 0x00, 0x02, 0, 0, 0, 0, 1, 0x22, 0xF0, 0xFA};
+    const uint64_t began = fabric->linux_us;
+    for (int i = 0; i < 5000; ++i) {
+        ASSERT_EQ(bus_pass(), BUS_GO);
+        fabric_model_advance_us(fabric, 100);
+        ASSERT_EQ(mbx_tx_send(0, 0, frame, sizeof frame), MBX_STATUS_OK);
+        ctrl_loop_step(&loop);
+    }
+    EXPECT_EQ(held_rests(), 0u) << "the case was not made";
+    EXPECT_GE((busy_rests() + 1) * kRestUs * 20u, fabric->linux_us - began) << "less than 5 % for the others";
+}
+
+// A frame that comes just before the wait is armed for, and waits for nothing, if
+// the loop has taken a frame or sent one since the last wait.
+TEST_F(BusTest, AFrameTakenOrSentCountsAsServed) {
+    const uint8_t frame[82] = {0x91, 0xE0, 0xF0, 0x01, 0x00, 0x00, 0x02, 0, 0, 0, 0, 1, 0x22, 0xF0, 0xFA};
+    for (const bool sends : {false, true}) {
+        SCOPED_TRACE(sends ? "sent" : "taken");
+        TearDown();
+        SetUp();
+        open_loop();
+        sleep_and_serve();
+        fabric->came++;
+        turn();  // a wake without a record: nothing is served since this wait
+        ASSERT_EQ(bus_pass(), BUS_GO);
+        if (sends) {
+            ASSERT_EQ(mbx_tx_send(0, 0, frame, sizeof frame), MBX_STATUS_OK);
+        } else {
+            receive(1);
+            ASSERT_NE(ctrl_loop_service(&loop), 0u);
         }
+        receive(2);
+        const uint64_t at = fabric->linux_us;
+        const unsigned arms = count(CALL_ARM, BLOCK_CHI, 0);
+        mbx_hal_wait();
+        EXPECT_EQ(fabric->linux_us, at);
+        EXPECT_EQ(count(CALL_ARM, BLOCK_CHI, 0), arms + 1);
+        EXPECT_EQ(held_rests(), 0u);
     }
 }
 

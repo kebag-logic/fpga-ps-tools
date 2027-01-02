@@ -9,7 +9,7 @@
 
 static const struct port *hardware;
 static uint64_t since_us;	// awake, or asleep, since then
-static uint64_t owed_us;	// awake time that no sleep has paid for, two rests' worth at most
+static uint64_t owed_us;	// awake time that no sleep has paid for, one rest's worth at most
 
 void rest_begin(const struct port *port)
 {
@@ -22,10 +22,10 @@ void rest_falls_asleep(void)
 {
 	uint64_t now = hardware->clock_us();
 
-	// A program that was away for long owes no row of rests
+	// Never two rests in a row, however long it was
 	owed_us += now - since_us;
-	if (owed_us > 2 * BUSY_MOST_US)
-		owed_us = 2 * BUSY_MOST_US;
+	if (owed_us > BUSY_MOST_US)
+		owed_us = BUSY_MOST_US;
 	since_us = now;
 }
 
