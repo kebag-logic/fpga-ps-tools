@@ -6,6 +6,7 @@
 // bus.c implements mbx_hal.h and ctrl_plat_io.h. Those five calls cannot report
 // an error, so a wrong use of them ends the program before the access:
 // before bus_attach, after RST_EPOCH has moved, or outside the blocks.
+// They and the calls here belong to one thread: nothing here is locked.
 
 #ifndef BUS_H
 #define BUS_H
@@ -29,7 +30,9 @@ enum bus_state {
 };
 enum bus_state bus_state(void);
 
-// The same after BUS_ATTACH_AGAIN, with the same port and identity. It writes no
+// The same after BUS_ATTACH_AGAIN, with the same port and identity. Open the
+// mailbox anew behind it: the reset has cleared it, and nothing here checks that
+// you did. It writes no
 // log: the window has answered before, and a slow console would hold up
 // CHI_HOST_ALIVE, which the next bus_pass writes again.
 const char *bus_attach_again(void);

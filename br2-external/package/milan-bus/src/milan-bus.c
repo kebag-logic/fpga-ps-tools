@@ -129,6 +129,7 @@ static bool parse(int count, char **text, struct options *options)
 // A reset of the datapath sets everything in the fabric back, its clock too.
 // What we keep over it, and why:
 //   options, priority, /dev/uio0       not the fabric's
+//   Linux's count and mask of 61       one wait may return early, which is always right
 //   told_to_end, began, rest.c's times Linux's
 //   centiseconds, bus_counts           tallies of the whole run
 //   mbx.c's count of sent frames       orders frames that wait together; none waits after a reset

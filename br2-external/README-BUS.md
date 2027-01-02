@@ -22,8 +22,9 @@ code 0, 1 or 2); wrong options give 64.
 
 ## The log
 
-With `--image-without-identity --seconds 1`, here on the fabric's model with one
-reset of the datapath:
+With `--image-without-identity --seconds 1`. This one is put together: the loop on
+the fabric's model, with one reset of the datapath, and two first lines with
+example values.
 
 ```
 the loaded fabric file: crc32 11e174a8, 4037704 bytes
@@ -46,6 +47,7 @@ read CHI_DIR_COUNT
 read CHI_FEATURES
   0x00000000
 attached, RST_EPOCH 1
+taken out of the mailbox: 0 old event records, 0 old frames
 the loop runs, longest wait 12 ms
 RST_EPOCH has moved: the datapath was reset; attach 2
 GOOD: 98 centiseconds in 1002 ms, 2 attach(es), 198 passes, 99 interrupts, 1 time-outs, rests: 0 held, 0 busy
@@ -64,7 +66,7 @@ run, all attaches together:
 | passes | turns of the loop, each one a write of `CHI_HOST_ALIVE` |
 | interrupts | waits that interrupt 61 ended: about 100 in a second, more with traffic |
 | time-outs | waits that only the 12 ms ended. 0 in a healthy run, and 1 for a reset |
-| rests | sleeps of the program for the threads below it, see "Time for the others". 0 in a healthy run |
+| rests | sleeps of the program for the threads below it, see "Time for the others". 0 or very few in a healthy run: a frame that comes just before a wait, behind a wake without work, costs one |
 
 ## The parts
 
@@ -162,20 +164,31 @@ shell and the network, too. Two things could make the loop do that:
 
 - A record that the loop sees and does not take, because its module is not ready.
   It holds the line high, and every wait would return at once. Then the loop
-  sleeps 0.5 ms instead of arming.
+  sleeps 0.5 ms instead of arming. It tells this by a high line behind passes that
+  served nothing. A frame that comes just before a wait, behind a wake without
+  work, looks the same: it is served 0.5 ms later. That is rare and harmless.
 - Work without an end, so that the loop never waits. Then it sleeps 0.5 ms for
-  each 8 ms awake.
+  each 7.5 ms awake, and never twice in a row.
 
-The layer plans a service step of 20 ms as ten passes. At most three rests fall
-into it, 1.5 ms, so a pass may take 1.85 ms; the layer plans 0.95 ms. A compile
-time check in `milan-bus.c` holds the numbers of `priorities.h` against those of
-the layer.
+The layer plans a service step of 20 ms as ten passes, 2 ms each at most. At most
+three rests fall into it. **The step of 20 ms is whole for passes up to 1.85 ms, and
+takes up to 21.5 ms if passes use their full 2.0 ms. That is accepted for this
+program, which has no protocol.** Checks at compile time in `milan-bus.c` hold
+both numbers. They count a rest as 0.5 ms; Linux wakes a little later (0.12 ms in
+QEMU).
 
 Linux has a brake of its own (`sched_rt_runtime_us`). It is not the answer: it
 acts after 950 ms and then takes 50 ms at once, more than two service steps. The
-rests give the others 5.9 %, more than its 5 %, so it should never act. A sleep
-this short needs the kernel's high resolution timers (`CONFIG_HIGH_RES_TIMERS`);
-without them it lasts a tick of 10 ms or more, and the service step is lost.
+rests give the others its 5 % or more, as long as no pass is longer than 2 ms, so
+it should not act. A sleep this short needs the kernel's high resolution timers
+(`CONFIG_HIGH_RES_TIMERS`); the program refuses to start when they are coarser
+than 1 ms.
+
+## Open
+
+- The step that brings the protocols measures the longest pass on a board, and then
+  sets `REST_US` and `BUSY_MOST_US` so that the 20 ms hold. The 21.5 ms are not
+  accepted for it in advance.
 
 ## Where the sources come from
 

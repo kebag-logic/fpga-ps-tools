@@ -164,6 +164,8 @@ static void sleep_until_interrupt(void)
 // What came since the caller last looked at the rings holds the line high, a
 // level, so arming with work waiting wakes at once: none is lost. But a record
 // that the caller has seen and does not take would wake it for ever.
+// Only the mailbox's source is looked at, the only one enabled. Another one that
+// nobody serves would be slowed by the rest of a busy loop alone.
 void mbx_hal_wait(void)
 {
 	need_attached("wait");
