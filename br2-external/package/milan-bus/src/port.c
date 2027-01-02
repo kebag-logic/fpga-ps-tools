@@ -8,7 +8,7 @@
 
 #define WINDOW_BASE 0x90000000u
 
-const struct block_place block_place[BLOCKS] = {
+const struct block_place block_places[BLOCKS] = {
 	[BLOCK_CSR] = { "csr", WINDOW_BASE + CHI_BLK_CSR_OFFSET, CHI_BLK_CSR_BYTES },
 	[BLOCK_MBX] = { "mbx", WINDOW_BASE + CHI_BLK_MBX_OFFSET, CHI_BLK_MBX_BYTES },
 	[BLOCK_CHI] = { "chi", WINDOW_BASE + CHI_BLK_CHI_OFFSET, CHI_BLK_CHI_BYTES },

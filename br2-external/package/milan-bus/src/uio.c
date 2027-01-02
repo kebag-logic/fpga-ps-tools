@@ -95,7 +95,7 @@ static bool attribute(const char *name, char *to, size_t size)
 
 static const char *check_map(unsigned number)
 {
-	const struct block_place *wanted = &block_place[number];
+	const struct block_place *wanted = &block_places[number];
 	const struct {
 		const char *name;
 		unsigned long value;
@@ -189,7 +189,7 @@ const char *uio_open(const struct port **port)
 		return why;
 	for (unsigned i = 0; i < BLOCKS; i++) {
 		// uio takes the number of the map as an offset in pages
-		void *at = mmap(NULL, block_place[i].bytes, PROT_READ | PROT_WRITE, MAP_SHARED,
+		void *at = mmap(NULL, block_places[i].bytes, PROT_READ | PROT_WRITE, MAP_SHARED,
 				device, (off_t)i * sysconf(_SC_PAGESIZE));
 		if (at == MAP_FAILED)
 			return refusal("map%u cannot be mapped: %s", i, strerror(errno));

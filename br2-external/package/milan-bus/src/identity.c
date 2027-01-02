@@ -72,8 +72,8 @@ static const char *check_image(const struct port *port, const struct image_ident
 
 static const char *check_block(const struct port *port, unsigned entries, uint32_t ident, enum block block)
 {
-	const char *name = block_place[block].name;
-	uint32_t offset = block_place[block].address - block_place[BLOCK_CSR].address;
+	const char *name = block_places[block].name;
+	uint32_t offset = block_places[block].address - block_places[BLOCK_CSR].address;
 
 	for (unsigned i = 0; i < entries; i++) {
 		uint32_t entry = CHI_DIR_BASE + i * CHI_DIR_STRIDE;
@@ -85,9 +85,9 @@ static const char *check_block(const struct port *port, unsigned entries, uint32
 			return refusal("CHI_DIR: the image does not carry the block %s", name);
 		if (port->load(BLOCK_CHI, entry + CHI_DIR_REG_OFFSET) != offset)
 			return refusal("CHI_DIR: the block %s is not at 0x%" PRIx32, name, offset);
-		if (port->load(BLOCK_CHI, entry + CHI_DIR_REG_BYTES) != block_place[block].bytes)
+		if (port->load(BLOCK_CHI, entry + CHI_DIR_REG_BYTES) != block_places[block].bytes)
 			return refusal("CHI_DIR: the block %s has not 0x%" PRIx32 " bytes", name,
-				       block_place[block].bytes);
+				       block_places[block].bytes);
 		return NULL;
 	}
 	return refusal("CHI_DIR has no block %s", name);

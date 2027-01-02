@@ -14,7 +14,7 @@
 
 #define CSR_RST_EPOCH 0x720u	// REGISTER_MAP.md in milan-fpga; no C header of it has this register
 
-static const struct port *port;
+static const struct port *hardware;
 static enum { DETACHED, ATTACHED, DATAPATH_RESET } state;
 static uint32_t epoch;
 static uint32_t alive;
@@ -22,7 +22,7 @@ static struct bus_counts counts;
 
 static void look_at_epoch(void)
 {
-	if (state == ATTACHED && port->load(BLOCK_CSR, CSR_RST_EPOCH) != epoch)
+	if (state == ATTACHED && hardware->load(BLOCK_CSR, CSR_RST_EPOCH) != epoch)
 		state = DATAPATH_RESET;
 }
 
@@ -34,18 +34,18 @@ static void need_attached(const char *what)
 		stop("%s: RST_EPOCH has moved, attach again first", what);
 }
 
-const char *bus_attach(const struct port *to, const struct image_identity *wanted)
+const char *bus_attach(const struct port *port, const struct image_identity *wanted)
 {
 	const char *why;
 
 	state = DETACHED;
-	why = identity_check(to, wanted);
+	why = identity_check(port, wanted);
 	if (why)
 		return why;
-	port = to;
-	epoch = port->load(BLOCK_CSR, CSR_RST_EPOCH);
-	alive = port->load(BLOCK_CHI, CHI_REG_HOST_ALIVE);
-	port->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 1u << CHI_IRQ_ENABLE_MBX_LSB);
+	hardware = port;
+	epoch = hardware->load(BLOCK_CSR, CSR_RST_EPOCH);
+	alive = hardware->load(BLOCK_CHI, CHI_REG_HOST_ALIVE);
+	hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 1u << CHI_IRQ_ENABLE_MBX_LSB);
 	state = ATTACHED;
 	report("attached, RST_EPOCH %" PRIu32, epoch);
 	return NULL;
@@ -57,7 +57,7 @@ enum bus_state bus_pass(void)
 	if (state == DATAPATH_RESET)
 		return BUS_ATTACH_AGAIN;
 	need_attached("service pass");
-	port->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);
+	hardware->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);
 	counts.passes++;
 	return BUS_GO;
 }
@@ -65,7 +65,7 @@ enum bus_state bus_pass(void)
 void bus_detach(void)
 {
 	if (state != DETACHED)
-		port->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 0);
+		hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 0);
 	state = DETACHED;
 }
 
@@ -77,20 +77,20 @@ struct bus_counts bus_counts(void)
 static void need_mailbox_word(const char *what, uint32_t offset)
 {
 	need_attached(what);
-	if (offset % 4 || offset >= block_place[BLOCK_MBX].bytes)
+	if (offset % 4 || offset >= block_places[BLOCK_MBX].bytes)
 		stop("%s 0x%" PRIx32 ": not a word of the mailbox", what, offset);
 }
 
 uint32_t mbx_hal_read32(uint32_t byte_offset)
 {
 	need_mailbox_word("read of mailbox offset", byte_offset);
-	return port->load(BLOCK_MBX, byte_offset);
+	return hardware->load(BLOCK_MBX, byte_offset);
 }
 
 void mbx_hal_write32(uint32_t byte_offset, uint32_t value)
 {
 	need_mailbox_word("write to mailbox offset", byte_offset);
-	port->store(BLOCK_MBX, byte_offset, value);
+	hardware->store(BLOCK_MBX, byte_offset, value);
 }
 
 // The caller has served everything it saw. What came since holds the line
@@ -100,10 +100,10 @@ void mbx_hal_wait(void)
 	need_attached("wait");
 	// The answer to a load shows that the stores before it have arrived.
 	// Otherwise the line could still be high for records already served.
-	(void)port->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);
-	if (!port->arm())
+	(void)hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);
+	if (!hardware->arm())
 		stop("the interrupt cannot be switched on");
-	switch (port->wait_irq(BUS_WAIT_MOST_MS)) {
+	switch (hardware->wait_irq(BUS_WAIT_MOST_MS)) {
 	case IRQ_CAME:
 		counts.interrupts++;
 		break;
@@ -123,7 +123,7 @@ static enum block need_register(const char *what, uintptr_t address)
 {
 	need_attached(what);
 	for (unsigned i = 0; i < BLOCKS; i++) {
-		const struct block_place *place = &block_place[i];
+		const struct block_place *place = &block_places[i];
 
 		if (i != BLOCK_MBX && address % 4 == 0 && address >= place->address &&
 		    address - place->address < place->bytes)
@@ -136,16 +136,16 @@ uint32_t ctrl_plat_io_read32(uintptr_t address)
 {
 	enum block block = need_register("read of address", address);
 
-	return port->load(block, (uint32_t)(address - block_place[block].address));
+	return hardware->load(block, (uint32_t)(address - block_places[block].address));
 }
 
 void ctrl_plat_io_write32(uintptr_t address, uint32_t value)
 {
 	enum block block = need_register("write to address", address);
-	uint32_t offset = (uint32_t)(address - block_place[block].address);
+	uint32_t offset = (uint32_t)(address - block_places[block].address);
 
 	// A new load under a running system hangs the bus (ZYNQ_ARM_HOST.md, "Access and load")
 	if (block == BLOCK_CHI && offset == CHI_REG_RELOAD)
 		stop("write to CHI_RELOAD: no new load while the system runs");
-	port->store(block, offset, value);
+	hardware->store(block, offset, value);
 }

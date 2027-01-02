@@ -73,11 +73,9 @@ static void on_centisecond(void)
 
 static bool parse_image(const char *text, struct image_identity *image)
 {
-	char *end;
-
 	if (strlen(text) != 16 || strspn(text, "0123456789abcdefABCDEF") != 16)
 		return false;
-	image->value = strtoull(text, &end, 16);
+	image->value = strtoull(text, NULL, 16);
 	return image->value != 0;
 }
 

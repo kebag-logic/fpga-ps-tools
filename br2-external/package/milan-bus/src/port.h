@@ -18,7 +18,7 @@ struct block_place {
 	uint32_t address;	// on the bus
 	uint32_t bytes;
 };
-extern const struct block_place block_place[BLOCKS];
+extern const struct block_place block_places[BLOCKS];
 
 enum irq_wait {
 	IRQ_CAME,
