@@ -161,7 +161,7 @@ scripts/test_saved_state.py -m MILAN-FPGA-CHECKOUT
 
 | Shown, on a PC | How |
 | --- | --- |
-| The store's own test files, unchanged, pass through this port in the same number as without it, for five shapes | the store's media model lies under the file, with its torn writes, hangs and refusals. Where a test damages what was written, for the store to find, the worker's own look is off from that fault until the next power-on: in @N@ of the 652 tests, the last line of each run counts the looks |
+| The store's own test files, unchanged, pass through this port in the same number as without it, for five shapes | the store's media model lies under the file, with its torn writes, hangs and refusals. Where a test damages what was written, for the store to find, the worker's own look is off from that fault until the next power-on: in 50 of the 652 tests, for 410 of the 62,896 pages that it reads back. Each run counts them |
 | Old or new at a cut before each write and each sync, from 0, 1 and 2 used slots, and the next save works | a model of the disk: each sector of 512 bytes that no sync has covered is old or new, alone, in rows and by chance |
 | The same when the program is killed there or inside a write of 64 KiB, started again and then cut in its next save; and after a sync that failed and wrote some sectors and others not | the model keeps Linux's memory and the disk apart |
 | One failed write among good ones, and a disk that writes something else and reports success: that save counts as failed, and the old one stays | the same model |
