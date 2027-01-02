@@ -37,14 +37,17 @@ namespace bench {
 inline const std::string kName = "/disk/state";
 constexpr std::uint32_t kHead = 4096, kBlock = 65536, kPage = 256;
 constexpr std::uint32_t kPages = (CONTAINER_BYTES + kPage - 1) / kPage;
-constexpr std::uint32_t kCallsOfASave = 1 + kPages + 1;  // the erase, the pages, the sync
+constexpr std::uint32_t kLooks = (CONTAINER_BYTES + 4095) / 4096;
+constexpr std::uint32_t kCallsOfASave = 1 + kPages + 1 + kLooks;  // the erase, the pages, the sync, the look at the disk
 
 // By record: whether it has a saved value, and the value.
 using State = std::map<unsigned, std::pair<int, std::vector<std::uint8_t>>>;
 
 // Opens the port and boots the store on it. "", or the refusal.
 std::string start();
-// The program's end: the port is closed. After disk::kill, its death.
+// The program's end, if it runs: the port is closed. After disk::kill, its death.
+// Each test must come to this, also one that fails: a second program beside the
+// first would share its one worker.
 void stop();
 const struct nvm_flash& port();
 
@@ -63,8 +66,10 @@ void run(const std::function<bool()>& until = nullptr);
 // change(seed) and run: true when the store then says that it is saved.
 bool save(unsigned seed);
 
-// The program dies before its n-th write or sync from now on, counted from 1.
+// The program dies before its n-th write, sync or read from now on, counted from 1.
 void die_before(unsigned n);
+// Or inside it, if it is a write: its first `bytes` are in Linux's memory.
+void die_inside(unsigned n, std::size_t bytes);
 
 }  // namespace bench
 

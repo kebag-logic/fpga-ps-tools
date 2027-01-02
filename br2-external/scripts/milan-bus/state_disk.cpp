@@ -53,6 +53,7 @@ std::vector<Call> calls;
 std::atomic<bool> dead;
 std::atomic<std::uint64_t> time_us;
 std::atomic<std::uint64_t> set_back;
+std::atomic<std::size_t> last_bytes;  // of a dying program
 
 bool ours(const char* path) { return std::strncmp(path, "/disk", 5) == 0 && (path[5] == '/' || path[5] == 0); }
 
@@ -74,9 +75,14 @@ int fail(int error) {
 }
 
 // Only what Linux takes for dirty: what an earlier sync has lost stays lost.
-void sync_file(Content& file, bool good) {
-    for (const auto& [sector, versions] : file.versions)
-        if (good) std::memcpy(file.disk.data() + sector * kSector, versions.back().data(), kSector);
+void to_disk(Content& file, const Choice& choice) {
+    for (const auto& [sector, versions] : file.versions) {
+        const std::size_t version = choice(sector, versions.size());
+        if (version == 0) continue;
+        Bytes content = versions.at(version - 1);
+        if (spoil) spoil(sector, content);
+        std::memcpy(file.disk.data() + sector * kSector, content.data(), kSector);
+    }
     file.versions.clear();
 }
 
@@ -86,6 +92,9 @@ struct Snapshot { World world; };
 
 std::function<int(const Call&)> hook;
 std::size_t write_most;
+Choice failed_sync;
+std::function<void(std::size_t, Bytes&)> spoil;
+Direct direct;
 
 void reset() {
     const std::lock_guard<std::recursive_mutex> hold(lock);
@@ -94,6 +103,10 @@ void reset() {
     calls.clear();
     hook = nullptr;
     write_most = 0;
+    failed_sync = [](std::size_t sector, std::size_t versions) { return sector % 2 ? versions : 0; };
+    spoil = nullptr;
+    direct = Direct::Disk;
+    last_bytes = 0;
     dead = false;
     time_us = 0;
     set_back = 0;
@@ -109,6 +122,7 @@ void clear_trace() {
 }
 
 void kill() { dead = true; }
+void kill_inside(std::size_t bytes) { last_bytes = bytes; }
 void restart() {
     const std::lock_guard<std::recursive_mutex> hold(lock);
     handles.clear();
@@ -126,14 +140,7 @@ std::vector<Dirty> dirty(const std::string& name) {
 void power_cut(const Choice& choice, bool names_too) {
     const std::lock_guard<std::recursive_mutex> hold(lock);
     for (Content& file : world.files) {
-        for (const auto& [sector, versions] : file.versions) {
-            const std::size_t version = choice(sector, versions.size());
-            if (version != 0) {
-                const Bytes& from = versions.at(version - 1);
-                std::copy(from.begin(), from.end(), file.disk.begin() + static_cast<std::ptrdiff_t>(sector * kSector));
-            }
-        }
-        file.versions.clear();
+        to_disk(file, choice);
         file.memory = file.disk;
     }
     if (names_too) world.names_on_disk = world.names;
@@ -177,7 +184,7 @@ std::uint64_t now_us() { return time_us; }
 namespace {
 
 int open_here(const char* path, int flags) {
-    if (const int error = ask({Op::Open, path})) return fail(error);
+    if (const int error = ask({Op::Open, path, 0, 0, 0, (flags & O_DIRECT) != 0})) return fail(error);
     const std::lock_guard<std::recursive_mutex> hold(lock);
     const int number = kFirstHandle + static_cast<int>(calls.size());
     if (std::string(path) == "/disk") {
@@ -202,17 +209,18 @@ ssize_t read_here(int number, void* to, std::size_t bytes, off_t at) {
         const std::lock_guard<std::recursive_mutex> hold(lock);
         handle = handles.at(number);
     }
-    const bool direct = (handle.flags & O_DIRECT) != 0;
-    if (const int error = ask({Op::Read, handle.name, static_cast<std::uint64_t>(at), bytes, 0, direct})) return fail(error);
-    if (direct && (reinterpret_cast<std::uintptr_t>(to) % 4096 || at % 4096 || bytes % 4096)) return fail(EINVAL);
+    const bool past_memory = (handle.flags & O_DIRECT) != 0;
+    if (const int error = ask({Op::Read, handle.name, static_cast<std::uint64_t>(at), bytes, 0, past_memory})) return fail(error);
+    if (past_memory && (reinterpret_cast<std::uintptr_t>(to) % 4096 || at % 4096 || bytes % 4096)) return fail(EINVAL);
     const std::lock_guard<std::recursive_mutex> hold(lock);
     const Content& file = world.files.at(handle.file);
     const std::size_t from = static_cast<std::size_t>(at);
     if (from >= file.memory.size()) return 0;
     bytes = std::min(bytes, file.memory.size() - from);
     auto* out = static_cast<std::uint8_t*>(to);
-    std::memcpy(out, (direct ? file.disk : file.memory).data() + from, bytes);
-    if (direct)  // in whole sectors
+    const bool from_disk = past_memory && direct == Direct::Disk;
+    std::memcpy(out, (from_disk ? file.disk : file.memory).data() + from, bytes);
+    if (from_disk)  // in whole sectors
         for (auto it = file.versions.lower_bound(from / kSector); it != file.versions.end() && it->first * kSector < from + bytes; ++it)
             std::memcpy(out + (it->first * kSector - from), file.memory.data() + it->first * kSector, kSector);
     return static_cast<ssize_t>(bytes);
@@ -229,12 +237,18 @@ ssize_t write_here(int number, const void* from, std::size_t bytes, off_t at) {
     const std::lock_guard<std::recursive_mutex> hold(lock);
     Content& file = world.files.at(handle.file);
     if (write_most != 0) bytes = std::min(bytes, write_most);
+    const std::size_t last = last_bytes.exchange(0);
+    if (last != 0) bytes = std::min(bytes, last);
     const std::size_t to = static_cast<std::size_t>(at);
     file.grow((to + bytes + kSector - 1) / kSector * kSector);
     std::memcpy(file.memory.data() + to, from, bytes);
     for (std::size_t sector = to / kSector; sector * kSector < to + bytes; ++sector) {
         const auto begin = file.memory.begin() + static_cast<std::ptrdiff_t>(sector * kSector);
         file.versions[sector].emplace_back(begin, begin + kSector);
+    }
+    if (last != 0) {
+        dead = true;
+        return fail(EIO);
     }
     return static_cast<ssize_t>(bytes);
 }
@@ -249,7 +263,7 @@ int sync_here(int number) {
     if (dead) return fail(EIO);
     const std::lock_guard<std::recursive_mutex> hold(lock);
     if (handle.file != kFolder) {
-        sync_file(world.files.at(handle.file), error == 0);
+        to_disk(world.files.at(handle.file), error ? failed_sync : [](std::size_t, std::size_t versions) { return versions; });
     } else if (error == 0) {
         world.names_on_disk = world.names;
     }
@@ -293,18 +307,14 @@ int __wrap_fstat(int file, struct stat* is) {
     return 0;
 }
 
-int __real_fcntl(int file, int what, ...);
-int __wrap_fcntl(int file, int what, ...) {
-    va_list list;
-    va_start(list, what);
-    const long value = va_arg(list, long);
-    va_end(list);
-    if (file < kFirstHandle) return __real_fcntl(file, what, value);
+int __real_statx(int folder, const char* path, int flags, unsigned mask, struct statx* is);
+int __wrap_statx(int file, const char* path, int flags, unsigned mask, struct statx* is) {
+    if (file < kFirstHandle) return __real_statx(file, path, flags, mask, is);
     const std::lock_guard<std::recursive_mutex> hold(disk::lock);
-    disk::Handle& handle = disk::handles.at(file);
-    if (what == F_GETFL) return handle.flags;
-    if (const int error = disk::ask({Op::Flags, handle.name, 0, 0, 0, (value & O_DIRECT) != 0})) return disk::fail(error);
-    handle.flags = static_cast<int>(value);
+    if (const int error = disk::ask({Op::Stat, disk::handles.at(file).name})) return disk::fail(error);
+    *is = {};
+    if (disk::direct != disk::Direct::MemoryAndSaysNothing) is->stx_mask = mask & STATX_DIOALIGN;
+    if (disk::direct == disk::Direct::Disk) is->stx_dio_offset_align = is->stx_dio_mem_align = disk::kSector;
     return 0;
 }
 

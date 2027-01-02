@@ -81,8 +81,8 @@ int main(int count, char **text)
 		whole[i] = (double)(port->now_us(NULL) - began) / 1000.0;
 	}
 	printf("%d saves of %u bytes\n", saves, (unsigned)bytes);
-	print("last page until it is on the disk", last, saves);
-	print("all writes of the save and its sync", whole, saves);
+	print("last page until the disk has shown the save", last, saves);
+	print("all of a save", whole, saves);
 	saved_state_close();
 	unlink(text[1]);
 	return 0;

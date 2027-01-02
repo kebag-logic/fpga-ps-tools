@@ -22,7 +22,9 @@ extern "C" {
 #include <filesystem>
 #include <iterator>
 #include <string>
+#include <linux/magic.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <vector>
@@ -56,13 +58,19 @@ disk::Bytes new_empty_file() {
 class StateFileTest : public testing::Test {
   protected:
     alignas(4096) static std::uint8_t journal[655360];
-    int file = -1;
+    state_file file{};
 
     void SetUp() override { disk::reset(); }
 
     std::string open(const char* name = kName) {
         const char* text = state_file_open(name, kAddress, journal, kJournal, &file);
         return text == nullptr ? std::string() : std::string(text);
+    }
+    std::string quiet_open() {
+        testing::internal::CaptureStdout();
+        const std::string text = open();
+        testing::internal::GetCapturedStdout();
+        return text;
     }
 };
 
@@ -99,71 +107,63 @@ TEST_F(StateFileTest, AMissingFileIsMadeAndNamed) {
                             [](std::uint8_t byte) { return byte == 0xff; }));
 }
 
+// Before each call of a first start, and once behind its end.
 TEST_F(StateFileTest, ACutWhileMakingLeavesNoFileOrAWholeOne) {
-    testing::internal::CaptureStdout();
-    const std::string initial = open();
-    testing::internal::GetCapturedStdout();
-    ASSERT_EQ(initial, "");
-
-    const std::vector<disk::Call> baseline = disk::trace();
-    const std::size_t making_calls = baseline.size();
-    ASSERT_GT(making_calls, std::size_t{0});
-    const auto renamed = std::find_if(
-        baseline.begin(), baseline.end(),
-        [](const disk::Call& call) { return call.op == disk::Op::Rename; });
-    ASSERT_NE(renamed, baseline.end());
-    const auto folder_sync = std::find_if(
-        renamed + 1, baseline.end(),
-        [](const disk::Call& call) { return call.op == disk::Op::Sync; });
-    ASSERT_NE(folder_sync, baseline.end());
-    const std::size_t making_end =
-        static_cast<std::size_t>(folder_sync - baseline.begin()) + 1;
-
+    ASSERT_EQ(quiet_open(), "");
+    const std::size_t calls_of_a_start = disk::trace().size();
     const disk::Bytes expected = new_empty_file();
-    const disk::Choice always_zero = [](std::size_t, std::size_t) -> std::size_t {
-        return 0;
-    };
-    const disk::Choice newest = [](std::size_t, std::size_t versions) -> std::size_t {
-        return versions;
-    };
-    const disk::Choice choices[] = {always_zero, newest};
+    const disk::Choice nothing = [](std::size_t, std::size_t) { return std::size_t{0}; };
+    const disk::Choice newest = [](std::size_t, std::size_t versions) { return versions; };
 
-    for (std::size_t k = 1; k <= making_calls; ++k) {
+    for (std::size_t k = 1; k <= calls_of_a_start + 1; ++k) {
         disk::reset();
         std::size_t calls = 0;
         disk::hook = [&calls, k](const disk::Call&) {
-            ++calls;
-            if (calls == k) {
-                disk::kill();
-                return 5;
-            }
+            if (++calls == k) disk::kill();
             return 0;
         };
-
-        testing::internal::CaptureStdout();
-        const std::string text = open();
-        testing::internal::GetCapturedStdout();
-        if (k <= making_end) {
-            EXPECT_FALSE(text.empty()) << "call " << k;
-        }
-
+        const bool started = quiet_open().empty();
+        EXPECT_EQ(started, k > calls_of_a_start) << "call " << k;
         disk::hook = nullptr;
+        disk::restart();
         const auto moment = disk::snapshot();
-        for (bool names_too : {false, true}) {
-            for (const disk::Choice& choice : choices) {
+        for (const bool names_too : {false, true}) {
+            for (const disk::Choice& choice : {nothing, newest}) {
                 disk::restore(moment);
                 disk::power_cut(choice, names_too);
-                disk::hook = nullptr;
+                EXPECT_TRUE(!started || disk::exists(kName)) << "a start has ended, and the file has lost its name";
                 if (disk::exists(kName)) {
-                    EXPECT_EQ(disk::on_disk(kName), expected);
+                    EXPECT_EQ(disk::on_disk(kName), expected) << "call " << k;
                 }
-                testing::internal::CaptureStdout();
-                const std::string after = open();
-                testing::internal::GetCapturedStdout();
-                EXPECT_EQ(after, "");
+                EXPECT_EQ(quiet_open(), "") << "call " << k;
             }
         }
+        // The program dies, Linux does not; the next start ends, and then the power fails
+        disk::restore(moment);
+        EXPECT_EQ(quiet_open(), "") << "call " << k;
+        disk::power_cut(nothing, false);
+        ASSERT_TRUE(disk::exists(kName)) << "killed at call " << k << ", and the next start left the name in memory";
+        EXPECT_EQ(disk::on_disk(kName), expected) << "call " << k;
     }
+}
+
+// What an earlier start has left, longer than the file.
+TEST_F(StateFileTest, AnOldHalfFileIsEmptiedFirst) {
+    disk::put("/disk/state.new", disk::Bytes(kFileBytes + 4096, 0x5a));
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(open(), "");
+    testing::internal::GetCapturedStdout();
+    EXPECT_EQ(disk::on_disk(kName), new_empty_file());
+    EXPECT_FALSE(disk::exists("/disk/state.new"));
+}
+
+// The folder's sync fails: the file has its name, and a cut could still take it.
+TEST_F(StateFileTest, ANameThatMayBeLostIsRefused) {
+    disk::hook = [](const disk::Call& call) { return call.op == disk::Op::Sync && call.name == "/disk" ? EIO : 0; };
+    testing::internal::CaptureStdout();
+    const std::string text = open();
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "saved state: there was no /disk/state, made a new, empty one\n");
+    EXPECT_EQ(text, "saved state: the name /disk/state cannot be brought to its disk: Input/output error");
 }
 
 TEST_F(StateFileTest, AFullDiskLeavesNothingUnderTheName) {
@@ -218,6 +218,7 @@ const std::vector<RefusedRow>& refused_rows() {
         std::copy(version_head.begin(), version_head.end(), version_two.begin());
         disk::Bytes head_byte = original;
         head_byte[kHead - 1] = 1;
+        const disk::Bytes only_ff(kFileBytes, 0xff), only_letters(kFileBytes, 'x');
 
         return std::vector<RefusedRow>{
             {"ShortByOneByte", short_file, {"has 659455 bytes, not 659456"}},
@@ -228,6 +229,8 @@ const std::vector<RefusedRow>& refused_rows() {
             {"AnotherAddress", another_address, {"0x00ee0000", "0x00e40000"}},
             {"VersionTwo", version_two, {"version 2"}},
             {"HeadByte", head_byte, {"is not a file of saved state"}},
+            {"OnlyFf", only_ff, {"is not a file of saved state"}},
+            {"OnlyLetters", only_letters, {"is not a file of saved state"}},
         };
     }();
     return rows;
@@ -240,7 +243,10 @@ std::string refused_row_name(const testing::TestParamInfo<RefusedRow>& info) {
 TEST_P(RefusedFileTest, Refusal) {
     const RefusedRow& row = GetParam();
     disk::put(kName, row.content);
+    std::fill(std::begin(journal), std::end(journal), 'x');
+    journal[5000] = '\n';  // a search for the line's end that leaves the first page would stop here
     const std::string text = open();
+    EXPECT_EQ(journal[5000], '\n');
     ASSERT_FALSE(text.empty());
     for (const std::string& wanted : row.text) {
         EXPECT_THAT(text, testing::HasSubstr(wanted));
@@ -259,6 +265,7 @@ INSTANTIATE_TEST_SUITE_P(Rows, RefusedFileTest, testing::ValuesIn(refused_rows()
 struct NoAccessRow {
     std::string name;
     disk::Op op;
+    bool direct;
     int error;
     std::string text;
 };
@@ -268,12 +275,12 @@ class NoAccessTest : public StateFileTest,
 
 const std::vector<NoAccessRow>& no_access_rows() {
     static const std::vector<NoAccessRow> rows = {
-        {"OpenReadOnly", disk::Op::Open, EROFS, "does not open: Read-only file system"},
-        {"OpenPermission", disk::Op::Open, EACCES, "does not open: Permission denied"},
-        {"SyncIo", disk::Op::Sync, EIO, "cannot be read from its disk: Input/output error"},
-        {"FlagsInvalid", disk::Op::Flags, EINVAL,
+        {"OpenReadOnly", disk::Op::Open, false, EROFS, "does not open: Read-only file system"},
+        {"OpenPermission", disk::Op::Open, false, EACCES, "does not open: Permission denied"},
+        {"SyncIo", disk::Op::Sync, false, EIO, "cannot be read from its disk: Input/output error"},
+        {"NoDirect", disk::Op::Open, true, EINVAL,
          "cannot be read from its disk: Invalid argument"},
-        {"ReadIo", disk::Op::Read, EIO, "cannot be read from its disk: Input/output error"},
+        {"ReadIo", disk::Op::Read, true, EIO, "cannot be read from its disk: Input/output error"},
     };
     return rows;
 }
@@ -287,7 +294,7 @@ TEST_P(NoAccessTest, Refusal) {
     const disk::Bytes content = good_file();
     disk::put(kName, content);
     disk::hook = [&row](const disk::Call& call) {
-        return call.op == row.op ? row.error : 0;
+        return call.op == row.op && call.direct == row.direct && call.name == kName ? row.error : 0;
     };
     const std::string text = open();
     disk::hook = nullptr;
@@ -303,14 +310,28 @@ TEST_P(NoAccessTest, Refusal) {
 INSTANTIATE_TEST_SUITE_P(Rows, NoAccessTest, testing::ValuesIn(no_access_rows()),
                          no_access_row_name);
 
+// ext4 with data=journal, and tmpfs: O_DIRECT is taken, and the read comes from memory.
+TEST_F(StateFileTest, AFileSystemThatReadsMemoryIsRefused) {
+    for (const disk::Direct direct : {disk::Direct::MemoryAndSaysSo, disk::Direct::MemoryAndSaysNothing}) {
+        disk::reset();
+        disk::put(kName, good_file());
+        disk::direct = direct;
+        EXPECT_EQ(open(), "saved state: the file system of /disk/state does not say that it reads the disk and not Linux's memory");
+        for (const disk::Call& call : disk::trace()) EXPECT_NE(call.op, disk::Op::Read);
+    }
+}
+
 TEST_F(StateFileTest, ReadsInTheOrderSyncThenDisk) {
     disk::put(kName, good_file());
     ASSERT_EQ(open(), "");
 
+    const disk::Bytes data(256, 0);
+    ASSERT_TRUE(state_file_write(&file, 0, data.data(), 256));
+
     const std::vector<disk::Call> calls = disk::trace();
     const auto sync = std::find_if(
         calls.begin(), calls.end(),
-        [](const disk::Call& call) { return call.op == disk::Op::Sync; });
+        [](const disk::Call& call) { return call.op == disk::Op::Sync && call.name == kName; });
     const auto read = std::find_if(
         calls.begin(), calls.end(),
         [](const disk::Call& call) { return call.op == disk::Op::Read; });
@@ -321,12 +342,10 @@ TEST_F(StateFileTest, ReadsInTheOrderSyncThenDisk) {
         if (call.op == disk::Op::Read) {
             EXPECT_TRUE(call.direct);
         }
+        if (call.op == disk::Op::Write) {
+            EXPECT_FALSE(call.direct);
+        }
     }
-    const auto last_flags = std::find_if(
-        calls.rbegin(), calls.rend(),
-        [](const disk::Call& call) { return call.op == disk::Op::Flags; });
-    ASSERT_NE(last_flags, calls.rend());
-    EXPECT_FALSE(last_flags->direct);
 }
 
 TEST_F(StateFileTest, WriteGoesOnAfterAShortOne) {
@@ -340,7 +359,7 @@ TEST_F(StateFileTest, WriteGoesOnAfterAShortOne) {
     disk::Bytes expected = disk::in_memory(kName);
     std::copy(data.begin(), data.end(), expected.begin() + kHead + 512);
     disk::write_most = 100;
-    ASSERT_TRUE(state_file_write(file, 512, data.data(), 256));
+    ASSERT_TRUE(state_file_write(&file, 512, data.data(), 256));
     EXPECT_EQ(disk::in_memory(kName), expected);
 }
 
@@ -352,7 +371,7 @@ TEST_F(StateFileTest, WriteAndSyncTellTheReason) {
     disk::hook = [](const disk::Call& call) {
         return call.op == disk::Op::Write ? ENOSPC : 0;
     };
-    const bool write_result = state_file_write(file, 0, data.data(), 256);
+    const bool write_result = state_file_write(&file, 0, data.data(), 256);
     const int write_error = errno;
     EXPECT_FALSE(write_result);
     EXPECT_EQ(write_error, ENOSPC);
@@ -360,29 +379,37 @@ TEST_F(StateFileTest, WriteAndSyncTellTheReason) {
     disk::hook = [](const disk::Call& call) {
         return call.op == disk::Op::Sync ? EIO : 0;
     };
-    const bool sync_result = state_file_sync(file);
+    const bool sync_result = state_file_sync(&file);
     const int sync_error = errno;
     disk::hook = nullptr;
     EXPECT_FALSE(sync_result);
     EXPECT_EQ(sync_error, EIO);
 }
 
-// The same calls on this PC's own file system.
+// The same calls on this PC's own file system. Linux's own tmpfs is refused.
 TEST_F(StateFileTest, RealFiles) {
     std::string folder = testing::TempDir() + "/state-file-XXXXXX";
     ASSERT_NE(mkdtemp(folder.data()), nullptr);
     const std::string state = folder + "/state", fifo = folder + "/fifo";
 
+    struct statfs here;
+    ASSERT_EQ(statfs(folder.c_str(), &here), 0);
     testing::internal::CaptureStdout();
+    if (here.f_type == TMPFS_MAGIC) {
+        EXPECT_THAT(open(state.c_str()), testing::HasSubstr("does not say that it reads the disk"));
+        testing::internal::GetCapturedStdout();
+        std::filesystem::remove_all(folder);
+        return;
+    }
     ASSERT_EQ(open(state.c_str()), "");
-    close(file);
+    state_file_close(&file);
     EXPECT_EQ(std::filesystem::file_size(state), kFileBytes);
     ASSERT_EQ(open(state.c_str()), "");
-    EXPECT_TRUE(state_file_write(file, 0, std::vector<std::uint8_t>(256, 0x5a).data(), 256));
-    EXPECT_TRUE(state_file_sync(file));
-    close(file);
+    EXPECT_TRUE(state_file_write(&file, 0, std::vector<std::uint8_t>(256, 0x5a).data(), 256));
+    EXPECT_TRUE(state_file_sync(&file));
+    state_file_close(&file);
     ASSERT_EQ(open(state.c_str()), "");
-    close(file);
+    state_file_close(&file);
     testing::internal::GetCapturedStdout();
     EXPECT_EQ(journal[255], 0x5a);
     EXPECT_EQ(journal[256], 0xff);

@@ -57,7 +57,7 @@ protected:
         for (unsigned i = 0; i < sizeof(page); ++i) page[i] = static_cast<std::uint8_t>(i + 1);
     }
     void TearDown() override {
-        if (open) bench::stop();
+        bench::stop();
     }
     int program(std::uint32_t address, std::uint32_t bytes) { return bench::port().program(nullptr, address, page, bytes); }
     int erase(std::uint32_t address) { return bench::port().erase(nullptr, address); }
@@ -68,7 +68,6 @@ protected:
         return busy();
     }
     std::uint8_t page[512];
-    bool open = true;
 };
 
 // Holds the worker in a call of kind `op` until let_go.
@@ -124,21 +123,63 @@ TEST_F(PortTest, OneSyncBehindTheLastPageOfASlot) {
         }
         const std::vector<Call> calls = disk::trace();
         ASSERT_EQ(calls.size(), bench::kCallsOfASave);
-        for (unsigned i = 0; i < calls.size(); ++i) EXPECT_EQ(calls[i].op, i + 1 == calls.size() ? Op::Sync : Op::Write) << i;
+        for (unsigned i = 0; i < calls.size(); ++i) EXPECT_EQ(calls[i].op, i <= bench::kPages ? Op::Write : i == bench::kPages + 1 ? Op::Sync : Op::Read) << i;
     }
 }
 
+// Not in the file, nor in memory, which the running job still reads.
 TEST_F(PortTest, NothingIsTakenWhileAJobRuns) {
     Hold write(Op::Write);
-    ASSERT_EQ(erase(kSlotB), 0);
+    ASSERT_EQ(program(kSlotB, 256), 0);
     while (!bench::worker_held) sched_yield();
-    EXPECT_NE(program(JOURNAL_ADDRESS, 4), 0);
-    EXPECT_NE(erase(JOURNAL_ADDRESS), 0);
+    const std::vector<std::uint8_t> first(page, page + 256);
+    for (std::uint8_t& byte : page) byte ^= 0x55;
+    EXPECT_NE(program(kSlotB, 256), 0);
+    EXPECT_NE(erase(kSlotB), 0);
     write.let_go();
     EXPECT_EQ(busy(), 0);
     std::vector<unsigned long> places;
     for (const Call& call : disk::trace()) places.push_back(call.at);
     EXPECT_THAT(places, testing::ElementsAre(bench::kHead + JOURNAL_BYTES / 2));
+    std::vector<std::uint8_t> read(256);
+    ASSERT_EQ(bench::port().read(nullptr, kSlotB, read.data(), 256), 0);
+    EXPECT_EQ(read, first);
+    const disk::Bytes file = disk::in_memory(bench::kName);
+    const auto at = file.begin() + bench::kHead + JOURNAL_BYTES / 2;
+    EXPECT_EQ(std::vector<std::uint8_t>(at, at + 256), first);
+}
+
+// One page among good ones: the store learns it at that page, not at the sync.
+TEST_F(PortTest, OneFailedWriteIsToldAtItsPage) {
+    for (const std::uint32_t at : {0u, 256u, 512u}) {
+        disk::hook = [at](const Call& call) { return call.op == Op::Write && at == 256u ? EIO : 0; };
+        ASSERT_EQ(program(kSlotB + at, 256), 0);
+        EXPECT_EQ(done(), at == 256u ? -1 : 0) << at;
+    }
+    EXPECT_EQ(saved_state_counts().failures, 1u);
+}
+
+// Of a container of four pages of the file, the disk spoils one sector and reports success.
+TEST_F(PortTest, TheDiskIsAskedForEachPageOfTheContainer) {
+    constexpr std::uint32_t kLarge = 14240, kLast = kLarge - kLarge % 256;
+    const struct saved_state_layout large = {JOURNAL_ADDRESS, JOURNAL_BYTES, JOURNAL_BYTES / 2, kLarge, 256, 65536};
+    bench::stop();
+    for (const std::size_t spoiled : {0, 8, 16, 27}) {
+        const struct nvm_flash* port;
+        ASSERT_EQ(saved_state_open(bench::kName.c_str(), &large, &port), nullptr);
+        const std::size_t sector = (bench::kHead + JOURNAL_BYTES / 2) / disk::kSector + spoiled;
+        disk::spoil = [sector](std::size_t taken, disk::Bytes& content) {
+            if (taken == sector) content[100] ^= 1;
+        };
+        EXPECT_EQ(port->erase(nullptr, kSlotB), 0);
+        while (port->busy(nullptr) == 1) sched_yield();
+        EXPECT_EQ(port->program(nullptr, kSlotB + kLast, page, kLarge - kLast), 0);
+        while (port->busy(nullptr) == 1) sched_yield();
+        EXPECT_EQ(port->busy(nullptr), -1) << "sector " << spoiled;
+        EXPECT_EQ(saved_state_counts().syncs, 0u);
+        disk::spoil = nullptr;
+        saved_state_close();
+    }
 }
 
 TEST_F(PortTest, RefusesWhatIsNotAPageOrNotInTheJournal) {
@@ -231,7 +272,6 @@ TEST_F(PortTest, CloseWaitsForTheJob) {
     ASSERT_EQ(program(kSlotB + kLastPage, kLastBytes), 0);
     while (!in_sync) sched_yield();
     bench::stop();
-    open = false;
     EXPECT_TRUE(disk::dirty(bench::kName).empty());
 }
 
@@ -243,6 +283,8 @@ TEST_F(PortTest, TheLayoutIsTheStores) {
     EXPECT_EQ(layout.journal_bytes, JOURNAL_BYTES + 0u);
     EXPECT_EQ(layout.slot_bytes, JOURNAL_BYTES / 2u);
     EXPECT_EQ(layout.container_bytes, CONTAINER_BYTES + 0u);
+    EXPECT_EQ(layout.page_bytes, 256u);
+    EXPECT_EQ(layout.block_bytes, 65536u);
 }
 
 struct Trouble {
@@ -252,7 +294,10 @@ struct Trouble {
     const char* text;
 };
 
-class TroubleTest : public testing::TestWithParam<Trouble> {};
+class TroubleTest : public testing::TestWithParam<Trouble> {
+protected:
+    void TearDown() override { bench::stop(); }
+};
 
 // The disk refuses for good: three tries, one line, the old state stays, and the next change is saved once it is well again.
 TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
@@ -263,6 +308,8 @@ TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
     disk::hook = [](const Call& call) { return call.op == GetParam().op ? GetParam().error : 0; };
     testing::internal::CaptureStdout();
     EXPECT_FALSE(bench::save(2));
+    // Where only the look at the disk fails, the disk has the new save
+    const bench::State kept = GetParam().op == Op::Read ? bench::state() : old;
     EXPECT_EQ(nvm_store_status()->commits_failed, 3u);
     EXPECT_EQ(nvm_store_status()->abandoned, 1u);
     bench::stop();
@@ -271,7 +318,7 @@ TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
     disk::hook = nullptr;
     disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
     ASSERT_EQ(bench::start(), "");
-    EXPECT_EQ(bench::state(), old);
+    EXPECT_EQ(bench::state(), kept);
     EXPECT_TRUE(bench::save(3));
     const bench::State now = bench::state();
     bench::stop();
@@ -284,7 +331,35 @@ TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
 INSTANTIATE_TEST_SUITE_P(Rows, TroubleTest,
                          testing::Values(Trouble{"Full", Op::Write, ENOSPC, "No space left on device"},
                                          Trouble{"ReadOnly", Op::Write, EROFS, "Read-only file system"},
-                                         Trouble{"Broken", Op::Sync, EIO, "Input/output error"}),
+                                         Trouble{"Broken", Op::Sync, EIO, "Input/output error"},
+                                         Trouble{"Unreadable", Op::Read, EIO, "Input/output error"}),
                          [](const auto& row) { return std::string(row.param.name); });
+
+class LyingDiskTest : public testing::Test {
+protected:
+    void TearDown() override { bench::stop(); }
+};
+
+// The disk writes something else and reports success. The old save must live, and the log must name it.
+TEST_F(LyingDiskTest, ADiskThatLiesCostsOnlyTheNewSave) {
+    disk::reset();
+    ASSERT_EQ(bench::start(), "");
+    ASSERT_TRUE(bench::save(1));
+    const bench::State old = bench::state();
+    disk::spoil = [](std::size_t, disk::Bytes& content) { content[17] ^= 0x10; };
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE(bench::save(2));
+    EXPECT_EQ(nvm_store_status()->commits_ok, 1u);
+    EXPECT_EQ(nvm_store_status()->commits_failed, 3u);
+    EXPECT_FALSE(bench::save(3)) << "the slot with the good save must not be taken next";
+    bench::stop();
+    EXPECT_EQ(testing::internal::GetCapturedStdout(),
+              "saved state: /disk/state cannot be written: the disk reports success and holds other bytes\n");
+    disk::spoil = nullptr;
+    disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
+    ASSERT_EQ(bench::start(), "");
+    EXPECT_EQ(bench::state(), old);
+    EXPECT_TRUE(bench::save(4));
+}
 
 }  // namespace

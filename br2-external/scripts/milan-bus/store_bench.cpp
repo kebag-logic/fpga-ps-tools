@@ -12,7 +12,7 @@ namespace bench {
 
 namespace {
 const struct nvm_flash* flash;
-bool is_dead;
+bool is_open, is_dead;
 }  // namespace
 
 std::atomic<bool> worker_held;
@@ -22,13 +22,17 @@ std::string start() {
     const char* why = store_layout(&layout);
     if (!why) why = saved_state_open(kName.c_str(), &layout, &flash);
     if (why) return why;
+    is_open = true;
     is_dead = false;
     nvm_smodel_reset();
     nvm_store_boot(flash, &nvm_smodel_port);
     return "";
 }
 
-void stop() { saved_state_close(); }
+void stop() {
+    if (is_open) saved_state_close();
+    is_open = false;
+}
 
 const struct nvm_flash& port() { return *flash; }
 
@@ -80,12 +84,17 @@ bool save(unsigned seed) {
     return !is_dead && nvm_store_status()->commits_ok == before + 1 && !nvm_store_status()->stale;
 }
 
-void die_before(unsigned n) {
+void die_before(unsigned n) { die_inside(n, 0); }
+
+void die_inside(unsigned n, std::size_t bytes) {
     auto left = std::make_shared<unsigned>(n);
-    disk::hook = [left](const disk::Call& call) {
-        if ((call.op == disk::Op::Write || call.op == disk::Op::Sync) && --*left == 0) {
+    disk::hook = [left, bytes](const disk::Call& call) {
+        if ((call.op == disk::Op::Write || call.op == disk::Op::Sync || call.op == disk::Op::Read) && --*left == 0) {
             is_dead = true;
-            disk::kill();
+            if (bytes != 0 && call.op == disk::Op::Write)
+                disk::kill_inside(bytes);
+            else
+                disk::kill();
         }
         return 0;
     };

@@ -13,6 +13,10 @@
 // Two things the model can do and our port cannot, so the seam adds them: a read
 // costs time and can fail or lie, and that only where a test has asked for it.
 // Otherwise our bytes must be the model's.
+//
+// One thing our port can do and the model's cannot: the worker finds a page that
+// the medium has dropped or changed before the store reads it back. The tests want
+// the store to find it, so where they plant such a fault the worker's look is blind.
 
 #define _GNU_SOURCE
 
@@ -22,7 +26,9 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -104,7 +110,37 @@ ssize_t __wrap_pwrite(int file, const void *from, size_t bytes, off_t at)
 	return write_through(file, from, bytes, (uint32_t)(at - STATE_FILE_HEAD_BYTES));
 }
 
-// The model is the disk here; the real one would only cost time.
+// The model is the disk here; the real one would only cost time. So nothing is
+// synced, and a read past Linux's memory comes from there.
+int __real_open(const char *name, int flags, ...);
+int __wrap_open(const char *name, int flags, ...)
+{
+	va_list list;
+
+	va_start(list, flags);
+	const int mode = flags & O_CREAT ? va_arg(list, int) : 0;
+	va_end(list);
+	return __real_open(name, flags & ~O_DIRECT, mode);
+}
+
+ssize_t __real_pread(int file, void *to, size_t bytes, off_t at);
+ssize_t __wrap_pread(int file, void *to, size_t bytes, off_t at)
+{
+	if (!ours || !reads_may_lie)
+		return __real_pread(file, to, bytes, at);
+	const uint32_t address = NVM_JOURNAL_OFFSET + (uint32_t)(at - STATE_FILE_HEAD_BYTES);
+	if (ours->read(NULL, address, to, (uint32_t)bytes))
+		broken("the worker looks outside the journal");
+	return (ssize_t)bytes;
+}
+
+int __wrap_statx(int folder, const char *name, int flags, unsigned mask, struct statx *is)
+{
+	(void)folder, (void)name, (void)flags;
+	*is = (struct statx){ .stx_mask = mask & STATX_DIOALIGN, .stx_dio_mem_align = 512, .stx_dio_offset_align = 512 };
+	return 0;
+}
+
 int __wrap_fsync(int file)
 {
 	(void)file;

@@ -163,7 +163,7 @@ TEST_P(HeldTest, TheLoopGoesOnAndTheSaveWaits) {
     EXPECT_LE(saved_us, held->until_us + 2000000);
     expect_ticks_in_time();
     EXPECT_GE(ticks_us.size(), held_for.ms / 10);
-    if (held_for.op == Op::Sync) {
+    if (held_for.op != Op::Write) {
         EXPECT_EQ(saved_state_counts().longest_sync_us, held_for.ms * 1000);
     }
     disk::hook = nullptr;
@@ -176,10 +176,11 @@ TEST_P(HeldTest, TheLoopGoesOnAndTheSaveWaits) {
 
 INSTANTIATE_TEST_SUITE_P(For, HeldTest,
                          testing::Values(Case{"Sync3s", Op::Sync, 3000}, Case{"Sync29s", Op::Sync, 29000},
+                                         Case{"Look3s", Op::Read, 3000},
                                          Case{"Erase3s", Op::Write, 3000}, Case{"Erase29s", Op::Write, 29000}),
                          [](const auto& row) { return std::string(row.param.name); });
 
-// Above the store's limit: given up after three tries, named in the log, and the next change is saved.
+// Above the store's limit: given up after three tries, with the time in the log, and the next change is saved.
 TEST_F(LoopTest, AboveTheLimitTheChangeIsGivenUpAndNamed) {
     hold(Op::Sync, 40000);
     bench::change(2);
@@ -196,8 +197,7 @@ TEST_F(LoopTest, AboveTheLimitTheChangeIsGivenUpAndNamed) {
     expect_ticks_in_time();
     bench::stop();
     EXPECT_THAT(testing::internal::GetCapturedStdout(),
-                testing::HasSubstr("saved state: /disk/state held a write for 40000 ms, the store waits 30000 ms: that save failed, "
-                                   "and the change is given up until the next one\n"));
+                testing::HasSubstr("saved state: the disk held a write to /disk/state for 40000 ms, the store waits only 30000 ms\n"));
     disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
     ASSERT_EQ(bench::start(), "");
     EXPECT_EQ(bench::state(), wanted);
@@ -212,7 +212,7 @@ TEST_F(LoopTest, ALittleAboveTheLimitTheSecondTrySaves) {
     EXPECT_EQ(nvm_store_status()->commits_ok, 2u);
     expect_ticks_in_time();
     EXPECT_THAT(testing::internal::GetCapturedStdout(),
-                testing::HasSubstr("held a write for 30500 ms, the store waits 30000 ms: that save failed\n"));
+                testing::HasSubstr("for 30500 ms, the store waits only 30000 ms\n"));
 }
 
 }  // namespace

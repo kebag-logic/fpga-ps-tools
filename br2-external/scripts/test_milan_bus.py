@@ -244,9 +244,14 @@ class Builder:
         return out / name
 
 
-def run_binary(path, log, only='*'):
-    done = subprocess.run([path, f'--gtest_filter={only}'], capture_output=True, text=True, errors='replace', timeout=300,
-                          env={**os.environ, 'TMPDIR': str(path.parent)})
+def run_binary(path, log, only='*', **more_env):
+    command = [path, f'--gtest_filter={only}']
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=300,
+                              env={**os.environ, 'TMPDIR': str(path.parent), **more_env})
+    except subprocess.TimeoutExpired as late:
+        so_far = (late.stdout or b'').decode(errors='replace')
+        done = subprocess.CompletedProcess(command, -1, so_far, f'\n{path.name} did not end in 300 s\n')
     log.write_text(done.stdout + done.stderr)
     return done
 

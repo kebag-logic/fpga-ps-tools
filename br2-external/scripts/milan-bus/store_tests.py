@@ -18,8 +18,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OURS = ('saved_state.c', 'state_writer.c', 'state_file.c', 'report.c')
-WRAPPED = ('nvm_fmodel_port', 'nvm_fmodel_power_on', 'nvm_fmodel_fault', 'nvm_fmodel_flip', 'pwrite', 'fsync', 'fdatasync',
-           'clock_gettime')
+WRAPPED = ('nvm_fmodel_port', 'nvm_fmodel_power_on', 'nvm_fmodel_fault', 'nvm_fmodel_flip', 'open', 'statx', 'pread', 'pwrite',
+           'fsync', 'fdatasync', 'clock_gettime')
 RIG = 'nvm_rig.cpp'
 
 

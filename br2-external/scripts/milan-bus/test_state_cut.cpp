@@ -68,7 +68,13 @@ State restored(State before, unsigned seed) {
     return before;
 }
 
-class CutTest : public testing::TestWithParam<int> {};
+class CutTest : public testing::TestWithParam<int> {
+protected:
+    void TearDown() override {
+        disk::hook = nullptr;
+        bench::stop();
+    }
+};
 
 TEST_P(CutTest, OldOrNewAtEachWriteAndSync) {
     const Base from = base(GetParam());
@@ -107,6 +113,60 @@ TEST_P(CutTest, OldOrNewAtEachWriteAndSync) {
     EXPECT_GT(old_ones, 0u);
     EXPECT_GT(new_ones, 1u) << "no cut before the sync's end left a whole container";
     RecordProperty("cuts", static_cast<int>(cuts));
+}
+
+// A kill ends a write of 64 KiB at any page of memory: the erase of a slot is half done.
+TEST_P(CutTest, OldOrNewAfterAKillInsideAWrite) {
+    const Base from = base(GetParam());
+    for (const unsigned k : {1u, 2u, bench::kPages + 1}) {
+        for (const std::size_t bytes : {std::size_t{100}, std::size_t{4096}, std::size_t{32768}, std::size_t{61440}}) {
+            if (k != 1 && bytes != 100) continue;
+            disk::restore(from.moment);
+            ASSERT_EQ(bench::start(), "");
+            bench::die_inside(k, bytes);
+            ASSERT_FALSE(bench::save(kNew));
+            bench::stop();
+            disk::hook = nullptr;
+            disk::restart();
+            ASSERT_EQ(disk::dirty(bench::kName).empty(), false);
+            const auto killed = disk::snapshot();
+            ASSERT_EQ(bench::start(), "");
+            ASSERT_TRUE(bench::state() == from.old) << "started again after " << bytes << " bytes of write " << k;
+            ASSERT_TRUE(bench::save(kNext));
+            bench::stop();
+            disk::restore(killed);
+            for (const disk::Choice& choice : choices(disk::dirty(bench::kName), false, 20)) {
+                disk::restore(killed);
+                disk::power_cut(choice);
+                ASSERT_EQ(bench::start(), "");
+                ASSERT_TRUE(bench::state() == from.old) << "a cut after " << bytes << " bytes of write " << k;
+                ASSERT_TRUE(bench::save(kNext));
+                bench::stop();
+            }
+        }
+    }
+}
+
+// One write among good ones fails, once: the save is made again from the erase on.
+TEST_P(CutTest, AfterOneFailedWriteTheWholeContainerIsWrittenAgain) {
+    const Base from = base(GetParam());
+    for (unsigned k = 1; k <= bench::kPages + 1; ++k) {
+        disk::restore(from.moment);
+        ASSERT_EQ(bench::start(), "");
+        unsigned writes = 0;
+        disk::hook = [&writes, k](const Call& call) { return call.op == Op::Write && ++writes == k ? EIO : 0; };
+        bench::change(kNew);
+        bench::run();
+        EXPECT_EQ(nvm_store_status()->commits_failed, 1u) << "write " << k;
+        EXPECT_EQ(nvm_store_status()->commits_ok, 1u) << "write " << k;
+        EXPECT_EQ(writes, k + 1 + bench::kPages) << "write " << k;
+        disk::hook = nullptr;
+        bench::stop();
+        disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
+        ASSERT_EQ(bench::start(), "");
+        EXPECT_TRUE(bench::state() == restored(from.old, kNew)) << "write " << k;
+        bench::stop();
+    }
 }
 
 // The program dies, Linux does not: the next start finds in memory what may not be on the disk.
@@ -149,40 +209,52 @@ TEST_P(CutTest, AKillThenACutInTheNextSave) {
     EXPECT_GT(whole_without_sync, 0u) << "the case of the whole container without its sync was not met";
 }
 
-// Linux keeps the pages of a failed sync and calls them clean. The start must not believe them.
+// Linux keeps the pages of a failed sync and calls them clean, those that it has
+// written and those that it has not. The start must not believe them.
 TEST_P(CutTest, AStartAfterAFailedSyncReadsTheDisk) {
     const Base from = base(GetParam());
-    disk::restore(from.moment);
-    ASSERT_EQ(bench::start(), "");
-    disk::hook = [](const Call& call) { return call.op == Op::Sync ? EIO : 0; };
-    bench::change(kNew);
-    bench::run([] { return nvm_store_status()->commits_failed == 1; });
-    ASSERT_EQ(nvm_store_status()->commits_failed, 1u);
-    disk::kill();
-    bench::stop();
-    disk::hook = nullptr;
-    disk::restart();
-    ASSERT_TRUE(disk::in_memory(bench::kName) != disk::on_disk(bench::kName));
-    ASSERT_TRUE(disk::dirty(bench::kName).empty());
-    const auto moment = disk::snapshot();
-    for (unsigned j = 1; j <= bench::kCallsOfASave + 1; ++j) {
-        disk::restore(moment);
+    const disk::Choice written[] = {
+        [](std::size_t, std::size_t) { return std::size_t{0}; },
+        [](std::size_t sector, std::size_t versions) { return sector % 2 ? versions : 0; },
+        [](std::size_t sector, std::size_t versions) { return sector % 2 ? 0 : versions; },
+        // All but the container's first sector, with its head, and its last one
+        [](std::size_t sector, std::size_t versions) { return sector % 128 == 8 ? 0 : versions; },
+        [](std::size_t sector, std::size_t versions) { return sector % 128 == 8 + (CONTAINER_BYTES - 1) / 512 ? 0 : versions; },
+    };
+    for (const disk::Choice& part : written) {
+        disk::restore(from.moment);
         ASSERT_EQ(bench::start(), "");
-        ASSERT_TRUE(bench::state() == from.old) << "the start took what only memory holds";
-        bench::die_before(j);
-        bench::save(kNext);
+        disk::failed_sync = part;
+        disk::hook = [](const Call& call) { return call.op == Op::Sync ? EIO : 0; };
+        bench::change(kNew);
+        bench::run([] { return nvm_store_status()->commits_failed == 1; });
+        ASSERT_EQ(nvm_store_status()->commits_failed, 1u);
+        disk::kill();
         bench::stop();
         disk::hook = nullptr;
         disk::restart();
-        const auto cut = disk::snapshot();
-        for (const disk::Choice& choice : choices(disk::dirty(bench::kName), false, 12)) {
-            disk::restore(cut);
-            disk::power_cut(choice);
+        ASSERT_TRUE(disk::in_memory(bench::kName) != disk::on_disk(bench::kName));
+        ASSERT_TRUE(disk::dirty(bench::kName).empty());
+        const auto moment = disk::snapshot();
+        for (unsigned j = 1; j <= bench::kCallsOfASave + 1; ++j) {
+            disk::restore(moment);
             ASSERT_EQ(bench::start(), "");
-            const State now = bench::state();
+            ASSERT_TRUE(bench::state() == from.old) << "the start took what only memory holds";
+            bench::die_before(j);
+            bench::save(kNext);
             bench::stop();
-            ASSERT_TRUE(now == restored(from.old, kNext) || (now == from.old && j <= bench::kCallsOfASave))
-                << "cut before call " << j << " of the next save";
+            disk::hook = nullptr;
+            disk::restart();
+            const auto cut = disk::snapshot();
+            for (const disk::Choice& choice : choices(disk::dirty(bench::kName), false, 12)) {
+                disk::restore(cut);
+                disk::power_cut(choice);
+                ASSERT_EQ(bench::start(), "");
+                const State now = bench::state();
+                bench::stop();
+                ASSERT_TRUE(now == restored(from.old, kNext) || (now == from.old && j <= bench::kCallsOfASave))
+                    << "cut before call " << j << " of the next save";
+            }
         }
     }
 }
@@ -205,18 +277,19 @@ TEST_P(CutTest, AfterAFailedSyncTheWholeContainerIsWrittenAgain) {
     std::vector<Call> calls;
     for (const Call& call : disk::trace())
         if (call.op == Op::Write || call.op == Op::Sync) calls.push_back(call);
-    ASSERT_EQ(calls.size(), 2 * bench::kCallsOfASave);
+    constexpr unsigned kOnce = 1 + bench::kPages + 1;
+    ASSERT_EQ(calls.size(), 2 * kOnce);
     const std::uint64_t slot = bench::kHead + (GetParam() == 1 ? JOURNAL_BYTES / 2 : 0);
     for (unsigned i = 0; i < calls.size(); ++i) {
-        const unsigned n = i % bench::kCallsOfASave;
-        ASSERT_EQ(calls[i].op, n + 1 == bench::kCallsOfASave ? Op::Sync : Op::Write) << i;
+        const unsigned n = i % kOnce;
+        ASSERT_EQ(calls[i].op, n + 1 == kOnce ? Op::Sync : Op::Write) << i;
         if (calls[i].op == Op::Sync) continue;
         EXPECT_EQ(calls[i].at, slot + (n == 0 ? 0 : (n - 1) * bench::kPage)) << i;
         EXPECT_EQ(calls[i].bytes, n == 0                ? bench::kBlock
                                   : n == bench::kPages ? CONTAINER_BYTES - (bench::kPages - 1) * bench::kPage
                                                         : bench::kPage) << i;
     }
-    EXPECT_GE(calls[bench::kCallsOfASave].us - calls[bench::kCallsOfASave - 1].us, 1000000u) << "the store waits 1 s";
+    EXPECT_GE(calls[kOnce].us - calls[kOnce - 1].us, 1000000u) << "the store waits 1 s";
     disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
     ASSERT_EQ(bench::start(), "");
     EXPECT_TRUE(bench::state() == restored(from.old, kNew));
