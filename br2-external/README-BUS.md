@@ -15,8 +15,56 @@ milan-bus --image 0123456789abcdef [--seconds N]
 
 `--image` is the value that `CHI_BUILD` must have. Images that answer 0 have no
 identity: the program says so and goes on only with `--image-without-identity`.
-One of the two must be given. The last line begins with `GOOD`, `STOP` or
-`NO WINDOW` (exit code 0, 1 or 2); wrong options give 64.
+One of the two must be given. With `--seconds` the program ends by itself after
+that time on Linux's clock, which a reset of the fabric does not touch; without
+it, at a signal. The last line begins with `GOOD`, `STOP` or `NO WINDOW` (exit
+code 0, 1 or 2); wrong options give 64.
+
+## The log
+
+With `--image-without-identity --seconds 1`, here on the fabric's model with one
+reset of the datapath:
+
+```
+the loaded fabric file: crc32 11e174a8, 4037704 bytes
+real time: SCHED_FIFO priority 60, 1234 KiB of memory locked
+read CSR ID
+  0x4d494c4e
+read CSR VERSION
+  0x00030060
+read CHI_ID
+  0x43480200
+read CHI_HOST
+  0x00006411
+read CHI_BUILD_HI
+  0x00000000
+read CHI_BUILD_LO
+  0x00000000
+the image has no identity, going on as told
+read CHI_DIR_COUNT
+  0x00000004
+read CHI_FEATURES
+  0x00000000
+attached, RST_EPOCH 1
+the loop runs, longest wait 12 ms
+RST_EPOCH has moved: the datapath was reset; attach 2
+GOOD: 98 centiseconds in 1002 ms, 2 attach(es), 198 passes, 99 interrupts, 1 time-outs, rests: 0 held, 0 busy
+```
+
+Each word is named before it is read: an access to a fabric that is not there
+hangs the ARM, and then the last line tells where. The line on a moved
+`RST_EPOCH` comes behind the first pass after it, because the console is slow
+and `CHI_HOST_ALIVE` must not wait for it. The last line counts over the whole
+run, all attaches together:
+
+| Number | Meaning |
+| --- | --- |
+| centiseconds, ms | ticks of the mailbox that the loop has counted, and the time on Linux's clock. They agree to one tick, except that each reset of the datapath costs up to 12 ms |
+| attach(es) | 1, and one more for each reset of the datapath |
+| passes | turns of the loop, each one a write of `CHI_HOST_ALIVE` |
+| interrupts | waits that interrupt 61 ended: about 100 in a second, more with traffic |
+| time-outs | waits that only the 12 ms ended. 0 in a healthy run, and 1 for a reset |
+| rests | sleeps of the program for the threads below it, see "Time for the others". 0 in a healthy run |
 
 ## The parts
 
@@ -27,13 +75,26 @@ One of the two must be given. The last line begins with `GOOD`, `STOP` or
      |  mbx_hal_read32/write32/wait     ctrl_plat_io_read32/write32
      v
  bus.c          refuses a wrong use, looks at RST_EPOCH, writes CHI_HOST_ALIVE
-     |  port.h: load, store, arm, wait_irq
+     |          (rest.c: time for the threads below)
+     |  port.h: load, store, arm, wait_irq, clock_us, sleep_us
      v
  uio.c          /dev/uio0: checks, maps, interrupt        (tests: fabric_model.c)
 ```
 
 `identity.c` compares the identity words before anything else is touched,
 `realtime.c` takes the priority and locks the memory, `report.c` prints.
+
+## What it writes to the fabric
+
+| Register | When |
+| --- | --- |
+| `CHI_IRQ_ENABLE` | 0 at each attach and at the end; the mailbox's bit at the first pass, when the mailbox is open |
+| `CHI_HOST_ALIVE` | one more than before at each pass |
+| mailbox `IRQ_ENABLE`, `FILTER_EN`, `TICK_CTL`, `TMR_CMD` | all off at each attach and at the end; then what the loop needs, now the tick alone |
+| mailbox `EVT_TAIL`, `RX_TAIL` of each channel | as records are taken |
+| mailbox `OWN_EID`, `OWN_MAC` | 0 when the loop opens: no entity yet |
+
+Nothing else: no publication, no face block, no CSR, no frame sent.
 
 ## One interrupt
 
@@ -43,6 +104,7 @@ One of the two must be given. The last line begins with `GOOD`, `STOP` or
  ctrl_loop_step  serve the rings, move their tails ------> ring empty, line low
     |  nothing left
  mbx_hal_wait    read CHI_IRQ_STATUS     the stores before it have arrived
+    |              high, and nothing served since the last wait? -- yes --> sleep 0.5 ms
     |            write 1 to /dev/uio0    interrupt 61 on
     |            poll, 12 ms at most <-- line high: Linux counts it, switches 61 off
     |            read RST_EPOCH          moved: no more access until attached again
@@ -61,6 +123,8 @@ One of the two must be given. The last line begins with `GOOD`, `STOP` or
   has moved, outside the blocks, and for `CHI_RELOAD`. The mailbox has its own
   calls; the other two blocks cannot be reached through them, nor it through
   theirs.
+- A wait without a `bus_pass` since the last one is refused, too. The layer's own
+  `ctrl_loop_run` knows nothing of `bus_pass` and cannot be used.
 
 ## After a kill
 
@@ -72,7 +136,8 @@ block alone: the datapath plays from them, and the streams go on.
 
 Every signal that can be caught and would end the program lets it give the
 fabric back first. Faults such as a bus error do not, nor signals 32 and 33,
-which the C library keeps for itself. They count as a kill.
+which the C library keeps for itself. They count as a kill. So does every `STOP`
+of a running program: it makes no further access, so the mailbox stays as it is.
 
 ## Priorities on the ARM
 
@@ -89,6 +154,26 @@ streams are the fabric's own, then gPTP and SRP, then ATDECC and MAAP.
 The program changes its own thread only. Open: with the real-time profile the
 thread of interrupt 61 stands at 50 beside the network's, so traffic on the
 ARM's own port can delay a wake. That is decided with the real-time kernel.
+
+## Time for the others
+
+A thread at 60 that never sleeps keeps everything below it off its CPU, the
+shell and the network, too. Two things could make the loop do that:
+
+- A record that the loop sees and does not take, because its module is not ready.
+  It holds the line high, and every wait would return at once. Then the loop
+  sleeps 0.5 ms instead of arming.
+- Work without an end, so that the loop never waits. Then it sleeps 0.5 ms for
+  each 8 ms awake.
+
+The layer plans a service step of 20 ms as ten passes. At most three rests fall
+into it, 1.5 ms, so a pass may take 1.85 ms; the layer plans 0.95 ms. A compile
+time check in `milan-bus.c` holds the numbers of `priorities.h` against those of
+the layer.
+
+Linux has a brake of its own (`sched_rt_runtime_us`). It is not the answer: it
+acts after 950 ms and then takes 50 ms at once, more than two service steps. The
+rests give the others 5.9 %, more than its 5 %, so it should never act.
 
 ## Where the sources come from
 
@@ -116,7 +201,8 @@ scripts/test_milan_bus_qemu.py -m MILAN-FPGA-CHECKOUT -c ARM-COMPILER -p MILAN-B
 | Shown | How |
 | --- | --- |
 | The layer's own tests of ADP, ACMP, MAAP, loop and driver pass through `bus.c` in the same number as without it | on a PC, on the layer's model of the fabric |
-| Each wrong word, map, address and option is refused by name; the wait, the epoch, the order of the stores | the same |
+| Each wrong word, map, address and option is refused by name; the wait, a real reset of the datapath, the order of the stores | the same |
+| A record that is not taken and work without an end leave time to others; ten passes of 1.85 ms stay in 20 ms; a normal run never rests | the same |
 | ADP killed before every call to the fabric or to Linux in its start, in two cycles and in the cycle that sends, then started again: it announces itself at the right time, and publications and face block are bit for bit as before | the same |
 | Faults planted in the back end are caught, each by the case that names it | the same |
 | `uio.c` on Linux's real interrupt code: 100 ticks, late, spurious and missing wake, two kills, a second program, the real-time priority | on the ARM in QEMU, which has no fabric: loads and stores go to the model |
@@ -124,6 +210,10 @@ scripts/test_milan_bus_qemu.py -m MILAN-FPGA-CHECKOUT -c ARM-COMPILER -p MILAN-B
 Not shown:
 
 - Nothing of it has run on a board.
+- The order of loads and stores on the real processor. It is read from Linux's
+  sources only.
+- A load or store through the real mapping: QEMU has no fabric behind it.
+- The rests under a real flood of frames, and what the threads below then get.
 - The longest pause of the loop while the state is being saved. That part of the
   requirement comes with the saved state's back end.
 - How late a wake is under load. That is measured on the board.
@@ -135,6 +225,7 @@ Not shown:
 | addresses, sizes | `src/port.c`, and the places that [README-FABRIC.md](README-FABRIC.md) names |
 | what the image must be | `src/identity.c`, `test_bus.cpp` |
 | the longest wait | `BUS_WAIT_MOST_MS` in `src/bus.h`, `test_bus.cpp` |
-| a priority | `src/priorities.h` and the table above |
+| a priority, the rests | `src/priorities.h` and the texts above |
 
-After an edit in `src/`: `make -C $out milan-bus-rebuild all`.
+After an edit in `src/`: `make -C $out milan-bus-rebuild all`. `$out` is
+Buildroot's output folder, see [README-RAM.md](README-RAM.md).
