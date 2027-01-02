@@ -19,6 +19,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "report.h"
@@ -65,7 +66,24 @@ static enum irq_wait uio_wait_irq(unsigned most_ms)
 	return IRQ_CAME;
 }
 
-static const struct port uio_port = { uio_load, uio_store, uio_arm, uio_wait_irq };
+static uint64_t linux_clock_us(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
+}
+
+static void linux_sleep_us(unsigned us)
+{
+	const struct timespec time = { .tv_sec = us / 1000000, .tv_nsec = us % 1000000 * 1000L };
+
+	nanosleep(&time, NULL);
+}
+
+static const struct port uio_port = {
+	uio_load, uio_store, uio_arm, uio_wait_irq, linux_clock_us, linux_sleep_us,
+};
 
 // The bytes of a small file, with a 0 behind them; -1 if it cannot be read.
 static ssize_t read_file(const char *path, char *to, size_t size)

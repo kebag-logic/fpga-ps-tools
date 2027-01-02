@@ -49,8 +49,11 @@ class BusTest : public testing::Test {
     void attach() { ASSERT_EQ(bus_attach(hardware, &kNoIdentity), nullptr); }
     // Attached, a fresh mailbox, and the layer's loop with its tick
     void open_loop() {
-        static const uint64_t no_mac[MBX_N_IF] = {};
         attach();
+        open_attached();
+    }
+    void open_attached() {
+        static const uint64_t no_mac[MBX_N_IF] = {};
         ASSERT_TRUE(fresh_mailbox());
         ctrl_loop_init(&loop);
         centiseconds = 0;
@@ -109,6 +112,7 @@ class BusTest : public testing::Test {
     fabric_model* fabric = nullptr;
     const struct port* hardware = nullptr;
     ctrl_loop loop;
+    const struct bus_counts before = bus_counts();
 };
 using BusDeathTest = BusTest;
 
@@ -255,7 +259,7 @@ TEST_F(BusTest, EachTickIsServedWhenItComes) {
     }
     ASSERT_GE(served, 30u);
     EXPECT_EQ(centiseconds, served);
-    EXPECT_EQ(bus_counts().timeouts, 0u) << "a healthy run never ends a wait by its bound";
+    EXPECT_EQ(bus_counts().timeouts, before.timeouts) << "a healthy run never ends a wait by its bound";
 }
 
 // The ring holds 16 records; while it is full the ticks are merged into one
@@ -296,6 +300,7 @@ TEST_F(BusTest, OneCycleInItsOrder) {
 // A record that came after the last look at the ring: the level wakes at once.
 TEST_F(BusTest, ARecordBeforeArmingIsNotLost) {
     open_loop();
+    sleep_and_serve();
     mbx_model_set_link(fabric->box, 0, true);
     ASSERT_NE(mbx_hal_read32(kEvtHead), mbx_hal_read32(kEvtTail));
     const uint32_t before = fabric->box->now_ms, woken = bus_counts().interrupts;
@@ -342,7 +347,8 @@ TEST_F(BusTest, AWakeThatNeverComesIsBounded) {
 
 TEST_F(BusDeathTest, ABrokenDeviceEndsTheProgram) {
     attach();
-    fabric->broken = true;
+    bus_pass();
+    fabric->arm_fails = true;
     EXPECT_EXIT(mbx_hal_wait(), testing::ExitedWithCode(1), "STOP: the interrupt cannot be switched on");
 }
 
@@ -354,7 +360,8 @@ TEST_F(BusTest, AliveCountsEachPassOnce) {
     std::vector<uint32_t> values;
     turn(50);
     for (uint32_t i = 0; i < fabric->trace_used; ++i) {
-        if (fabric->trace[i].call == CALL_STORE && fabric->trace[i].block == BLOCK_CHI) {
+        if (fabric->trace[i].call == CALL_STORE && fabric->trace[i].block == BLOCK_CHI &&
+            fabric->trace[i].offset != kChiIrqEnable) {
             ASSERT_EQ(fabric->trace[i].offset, kHostAlive);
             values.push_back(fabric->trace[i].value);
         }
@@ -366,10 +373,16 @@ TEST_F(BusTest, AliveCountsEachPassOnce) {
 }
 
 TEST_F(BusDeathTest, AMovedEpochInSleepIsTold) {
+    fabric_model_advance(fabric, 5000);
     open_loop();
-    sleep_and_serve();
-    fabric->on_ms = [](fabric_model* f) { f->rst_epoch = 2; };
-    mbx_hal_wait();
+    turn(20);
+    fabric->on_ms = [](fabric_model* f) {
+        if (f->rst_epoch == 1) {
+            fabric_model_reset_datapath(f);
+        }
+    };
+    sleep_once();
+    ASSERT_LT(fabric->box->now_ms, 20u) << "the mailbox was not reset";
     expect_stop([] { mbx_hal_read32(0); }, "read of mailbox offset: RST_EPOCH has moved, attach again first");
     expect_stop([] { ctrl_plat_io_read32(0x90000000); }, "read of address: RST_EPOCH has moved");
     expect_stop([] { mbx_hal_wait(); }, "wait: RST_EPOCH has moved");
@@ -377,21 +390,38 @@ TEST_F(BusDeathTest, AMovedEpochInSleepIsTold) {
     EXPECT_EQ(bus_pass(), BUS_ATTACH_AGAIN);
     EXPECT_EQ(bus_pass(), BUS_ATTACH_AGAIN) << "told until it is done";
     EXPECT_EQ(fabric->chi[kHostAlive / 4], alive) << "a program that must attach again is not alive";
-    fabric->on_ms = nullptr;
-    open_loop();
+    const uint32_t attaches = bus_counts().attaches;
+    testing::internal::CaptureStdout();
+    ASSERT_EQ(bus_attach_again(), nullptr);
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "") << "a slow console holds up CHI_HOST_ALIVE";
+    EXPECT_EQ(bus_counts().attaches, attaches + 1);
+    open_attached();
     turn(20);
     EXPECT_GE(centiseconds, 5u);
+    EXPECT_EQ(fabric->chi[kHostAlive / 4], 20u) << "the register started again at 0";
+}
+
+TEST_F(BusTest, AnotherImageBehindTheResetIsRefused) {
+    const image_identity wanted = {false, 0x42};
+    fabric->chi[0x10 / 4] = 0x42;
+    ASSERT_EQ(bus_attach(hardware, &wanted), nullptr);
+    fabric_model_reset_datapath(fabric);
+    fabric->chi[0x10 / 4] = 0x43;
+    EXPECT_STREQ(bus_attach_again(), "CHI_BUILD is 0000000000000043, not 0000000000000042");
 }
 
 TEST_F(BusTest, AMovedEpochBetweenBusyPassesIsTold) {
+    fabric->rst_epoch = 255;
     attach();
     EXPECT_EQ(bus_pass(), BUS_GO);
-    fabric->rst_epoch = 0;  // 255 and one more
+    fabric_model_reset_datapath(fabric);
+    ASSERT_EQ(fabric->rst_epoch, 0u);
     EXPECT_EQ(bus_pass(), BUS_ATTACH_AGAIN);
 }
 
 TEST_F(BusTest, DetachTakesTheLineDown) {
     open_loop();
+    turn();
     EXPECT_EQ(fabric->chi[kChiIrqEnable / 4], 1u);
     fabric_model_advance(fabric, kTickMs);
     EXPECT_TRUE(fabric_model_line(fabric));
@@ -460,7 +490,7 @@ TEST_F(BusTest, FreshRefusesAnotherContract) {
     attach();
     const port other = {[](block b, uint32_t offset) -> uint32_t {
         return b == BLOCK_MBX && offset == 0 ? 0x4D420305u : under->load(b, offset);
-    }, hardware->store, hardware->arm, hardware->wait_irq};
+    }, hardware->store, hardware->arm, hardware->wait_irq, hardware->clock_us, hardware->sleep_us};
     under = hardware;
     ASSERT_EQ(bus_attach(&other, &kNoIdentity), nullptr);
     EXPECT_FALSE(fresh_mailbox());

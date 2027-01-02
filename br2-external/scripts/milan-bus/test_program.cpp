@@ -10,6 +10,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -113,7 +114,8 @@ class ProgramTest : public testing::Test {
                 text.push_back(argument.data());
             }
             text.push_back(nullptr);
-            alarm(20);
+            const rlimit seconds = {10, 10};  // SIGKILL: the program catches what alarm() would send
+            setrlimit(RLIMIT_CPU, &seconds);
             std::exit(milan_bus_main(static_cast<int>(arguments.size()), text.data()));
         }
         close(ends[1]);
@@ -137,7 +139,8 @@ TEST_F(ProgramTest, RunsOnAnImageWithoutIdentityOnlyIfTold) {
     EXPECT_THAT(told.text, HasSubstr("\nthe image has no identity, going on as told\n"));
     EXPECT_THAT(told.text, HasSubstr("real time: SCHED_FIFO priority 60, 1234 KiB of memory locked\n"));
     // 2 s of NOW_MS are 200 ticks of 10 ms; the last may just have woken the program
-    EXPECT_THAT(told.text, ContainsRegex("\nGOOD: (199|200) centiseconds in 2000 ms, [0-9]+ passes, 200 interrupts, 0 time-outs\n$"));
+    EXPECT_THAT(told.text, ContainsRegex("\nGOOD: (199|200) centiseconds in 2000 ms, 1 attach.es., [0-9]+ passes, 200 interrupts, "
+                                         "0 time-outs\n$"));
     EXPECT_EQ(fabric->chi[0x24 / 4], 0u) << "the interrupt is still enabled";
     EXPECT_EQ(fabric->box->tick_ctl, 0u) << "the tick still runs";
 
@@ -215,12 +218,44 @@ TEST_F(ProgramTest, EachSignalThatEndsItGivesTheFabricBack) {
 }
 
 TEST_F(ProgramTest, AttachesAgainWhenTheDatapathWasReset) {
-    fabric->on_ms = [](fabric_model* f) { f->rst_epoch = f->box->now_ms < 305 ? 1 : 2; };
+    fabric_model_advance(fabric, 5000);
+    fabric->on_ms = [](fabric_model* f) {
+        if (f->rst_epoch == 1 && f->box->now_ms == 5305) {
+            fabric_model_reset_datapath(f);
+        }
+    };
     const Result told = run({"--image-without-identity", "--seconds", "1"});
-    EXPECT_EQ(told.code, 0);
-    EXPECT_THAT(told.text, ContainsRegex("attached, RST_EPOCH 1\n.*\nRST_EPOCH has moved: the datapath was reset, attaching again\n"
-                                         "read CSR ID\n"));
-    EXPECT_THAT(told.text, ContainsRegex("\nattached, RST_EPOCH 2\nGOOD: "));
+    ASSERT_EQ(told.code, 0) << told.text;
+    EXPECT_THAT(told.text, ContainsRegex("attached, RST_EPOCH 1\n.*\nRST_EPOCH has moved: the datapath was reset; attach 2\nGOOD: "));
+    // 30 ticks before the reset. The wait that began at 300 ms ends by its bound
+    // at 312, and up to 1000 ms there is room for 68 or 69 more.
+    EXPECT_THAT(told.text, ContainsRegex("\nGOOD: 9[89] centiseconds in 100[0-9] ms, 2 attach.es., [0-9]+ passes, "
+                                         "(98|99) interrupts, 1 time-outs\n$"));
+    unsigned alive = 0, passes = 0;
+    for (uint32_t i = 0; i < fabric->trace_used; ++i) {
+        const trace_entry& t = fabric->trace[i];
+        alive += t.call == CALL_STORE && t.block == BLOCK_CHI && t.offset == 0x2C;
+    }
+    ASSERT_LT(fabric->trace_used, TRACE_ENTRIES);
+    ASSERT_EQ(std::sscanf(std::strstr(told.text.c_str(), "GOOD:"), "GOOD: %*u centiseconds in %*u ms, 2 attach(es), %u", &passes), 1);
+    EXPECT_EQ(passes, alive);
+}
+
+// The datapath is reset again and again, so that no pass is ever reached.
+TEST_F(ProgramTest, ASignalEndsItBetweenResets) {
+    fabric->on_call = [](fabric_model* f) {
+        if (f->calls > 2000) {
+            f->rst_epoch = (f->rst_epoch + 1) & 0xFF;
+        }
+        if (f->calls == 5000) {
+            syscall(SYS_kill, getpid(), SIGTERM);
+        }
+    };
+    const Result told = run({"--image-without-identity"});
+    EXPECT_EQ(told.code, 0) << told.text;
+    EXPECT_THAT(told.text, HasSubstr("\nGOOD: "));
+    EXPECT_LT(fabric->calls, 5500u);
+    EXPECT_EQ(fabric->chi[0x24 / 4], 0u);
 }
 
 TEST_F(ProgramTest, RefusesAnotherMailbox) {

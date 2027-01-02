@@ -87,9 +87,23 @@ static enum irq_wait wait_irq(unsigned most_ms)
 	}
 }
 
+// The model's clock, so that a run has the same number of ticks each time; the
+// sleep is Linux's, and the model's time follows.
+static void sleep_us(unsigned us)
+{
+	linux_port->sleep_us(us);
+	model_port->sleep_us(us);
+	follow_line();
+}
+
+static uint64_t clock_us(void)
+{
+	return model_port->clock_us();
+}
+
 const char *__wrap_uio_open(const struct port **port)
 {
-	static const struct port mixed = { load, store, arm, wait_irq };
+	static const struct port mixed = { load, store, arm, wait_irq, clock_us, sleep_us };
 	const char *why = __real_uio_open(&linux_port);
 
 	model_port = fabric_model_open(fabric);

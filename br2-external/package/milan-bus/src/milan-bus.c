@@ -108,20 +108,46 @@ static bool parse(int count, char **text, struct options *options)
 	return options->image.none != (options->image.value != 0);
 }
 
-// From the checks to an open mailbox: at the start and after each reset of the datapath.
-static void start(const struct port *port, const struct options *options, struct ctrl_loop *loop)
+// Behind an attach: a mailbox without a past, and the loop on it.
+//
+// A reset of the datapath sets everything in the fabric back, its clock too.
+// What we keep over it, and why:
+//   options, priority, /dev/uio0       not the fabric's
+//   told_to_end, began               Linux's
+//   centiseconds, bus_counts           tallies of the whole run
+//   mbx.c's count of sent frames       orders frames that wait together; none waits after a reset
+// Everything else is set anew here, in bus_attach_again or in mbx_open.
+static void open_loop(const char *why_not_attached, struct ctrl_loop *loop)
 {
 	static const uint64_t no_mac[MBX_N_IF];	// no channel is open, so no frame is compared with it
-	const char *why = bus_attach(port, &options->image);
 
-	if (why)
-		stop("%s", why);
+	if (why_not_attached)
+		stop("%s", why_not_attached);
 	ctrl_loop_init(loop);
 	if (!fresh_mailbox())
 		stop("the mailbox has another contract: ID 0x%08" PRIx32 ", CAPS 0x%08" PRIx32,
 		     mbx_hal_read32(MBX_REG_ID), mbx_hal_read32(MBX_REG_CAPS));
 	if (!ctrl_loop_add_tick(loop, on_centisecond) || !ctrl_loop_open(loop, 0, no_mac))
 		stop("the control loop does not open");
+}
+
+// Until a signal or the end of the time.
+static void run(const struct port *port, uint64_t began, uint32_t seconds, struct ctrl_loop *loop)
+{
+	uint32_t reported = bus_counts().attaches;
+
+	while (!told_to_end && (!seconds || port->clock_us() - began < seconds * UINT64_C(1000000))) {
+		if (bus_pass() == BUS_ATTACH_AGAIN) {
+			open_loop(bus_attach_again(), loop);
+			continue;
+		}
+		// Not before the pass: the console is slow, and CHI_HOST_ALIVE waits for nobody
+		if (bus_counts().attaches != reported) {
+			reported = bus_counts().attaches;
+			report("RST_EPOCH has moved: the datapath was reset; attach %" PRIu32, reported);
+		}
+		ctrl_loop_step(loop);
+	}
 }
 
 int main(int count, char **text)
@@ -145,28 +171,19 @@ int main(int count, char **text)
 		why = realtime_start(PRIORITY_CONTROL_LOOP);
 	if (why)
 		stop("%s", why);
-	start(port, &options, &loop);
+	open_loop(bus_attach(port, &options.image), &loop);
 	report("the loop runs, longest wait %u ms", BUS_WAIT_MOST_MS);
 
-	const uint32_t began = mbx_now_ms();
-	uint32_t ran = 0;
-	for (;;) {
-		if (bus_pass() == BUS_ATTACH_AGAIN) {
-			report("RST_EPOCH has moved: the datapath was reset, attaching again");
-			start(port, &options, &loop);
-			continue;
-		}
-		ran = mbx_now_ms() - began;
-		if (told_to_end || (options.seconds && ran >= 1000 * options.seconds))
-			break;
-		ctrl_loop_step(&loop);
-	}
+	const uint64_t began = port->clock_us();
+	run(port, began, options.seconds, &loop);
+	const uint64_t ran_ms = (port->clock_us() - began) / 1000;
 
-	fresh_mailbox();
+	if (bus_state() == BUS_GO)
+		fresh_mailbox();
 	bus_detach();
 	const struct bus_counts counts = bus_counts();
-	report("GOOD: %" PRIu32 " centiseconds in %" PRIu32 " ms, %" PRIu32 " passes, %" PRIu32
-	       " interrupts, %" PRIu32 " time-outs", centiseconds, ran, counts.passes,
-	       counts.interrupts, counts.timeouts);
+	report("GOOD: %" PRIu32 " centiseconds in %" PRIu64 " ms, %" PRIu32 " attach(es), %" PRIu32 " passes, %" PRIu32
+	       " interrupts, %" PRIu32 " time-outs",
+	       centiseconds, ran_ms, counts.attaches, counts.passes, counts.interrupts, counts.timeouts);
 	return 0;
 }

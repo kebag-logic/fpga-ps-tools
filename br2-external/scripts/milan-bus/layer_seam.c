@@ -37,12 +37,17 @@ static void traced_store(enum block block, uint32_t offset, uint32_t value)
 }
 
 // The layer's tests bring a wait of their own, which moves the model's time.
-static enum irq_wait tests_wait(unsigned most_ms)
+static void tests_sleep(unsigned us)
 {
-	(void)most_ms;
+	(void)us;
 	if (test_wait)
 		test_wait(test_wait_ctx);
 	fabric_model_interrupt(fabric);
+}
+
+static enum irq_wait tests_wait(unsigned most_ms)
+{
+	tests_sleep(most_ms);
 	return model->wait_irq(0);
 }
 
@@ -54,7 +59,7 @@ void mbx_model_bind(struct mbx_model *box, void (*wait)(void *ctx), void *ctx)
 	if (!fabric) {
 		fabric = fabric_model_new();
 		model = fabric_model_open(fabric);
-		port = (struct port){ traced_load, traced_store, model->arm, tests_wait };
+		port = (struct port){ traced_load, traced_store, model->arm, tests_wait, model->clock_us, tests_sleep };
 	}
 	fabric->box = box;
 	test_wait = wait;

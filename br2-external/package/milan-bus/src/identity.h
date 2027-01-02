@@ -15,8 +15,9 @@ struct image_identity {
 };
 
 // Read the identity words in the contract's order (CHI_CONTRACT.md, "How a
-// host attaches") and name each before its first read. NULL, or the refusal
-// that names the word.
-const char *identity_check(const struct port *port, const struct image_identity *wanted);
+// host attaches"). NULL, or the refusal that names the word. With in_the_log
+// each is named before its read: an access to a fabric that is not there hangs
+// the ARM, and then the last line tells which it was.
+const char *identity_check(const struct port *port, const struct image_identity *wanted, bool in_the_log);
 
 #endif

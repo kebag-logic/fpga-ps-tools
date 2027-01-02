@@ -15,6 +15,7 @@
 #define CSR_RST_EPOCH 0x720u	// REGISTER_MAP.md in milan-fpga; no C header of it has this register
 
 static const struct port *hardware;
+static struct image_identity image;
 static enum { DETACHED, ATTACHED, DATAPATH_RESET } state;
 static uint32_t epoch;
 static uint32_t alive;
@@ -34,29 +35,53 @@ static void need_attached(const char *what)
 		stop("%s: RST_EPOCH has moved, attach again first", what);
 }
 
-const char *bus_attach(const struct port *port, const struct image_identity *wanted)
+static const char *attach(bool in_the_log)
 {
 	const char *why;
 
 	state = DETACHED;
-	why = identity_check(port, wanted);
+	why = identity_check(hardware, &image, in_the_log);
 	if (why)
 		return why;
-	hardware = port;
 	epoch = hardware->load(BLOCK_CSR, CSR_RST_EPOCH);
 	alive = hardware->load(BLOCK_CHI, CHI_REG_HOST_ALIVE);
 	hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 1u << CHI_IRQ_ENABLE_MBX_LSB);
 	state = ATTACHED;
-	report("attached, RST_EPOCH %" PRIu32, epoch);
+	counts.attaches++;
 	return NULL;
+}
+
+const char *bus_attach(const struct port *port, const struct image_identity *wanted)
+{
+	const char *why;
+
+	hardware = port;
+	image = *wanted;
+	why = attach(true);
+	if (!why)
+		report("attached, RST_EPOCH %" PRIu32, epoch);
+	return why;
+}
+
+const char *bus_attach_again(void)
+{
+	if (state == DETACHED)
+		stop("attach again: the fabric was never attached");
+	return attach(false);
+}
+
+enum bus_state bus_state(void)
+{
+	look_at_epoch();
+	return state == DATAPATH_RESET ? BUS_ATTACH_AGAIN : BUS_GO;
 }
 
 enum bus_state bus_pass(void)
 {
-	look_at_epoch();
-	if (state == DATAPATH_RESET)
+	if (state == DETACHED)
+		need_attached("service pass");
+	if (bus_state() == BUS_ATTACH_AGAIN)
 		return BUS_ATTACH_AGAIN;
-	need_attached("service pass");
 	hardware->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);
 	counts.passes++;
 	return BUS_GO;
@@ -93,28 +118,28 @@ void mbx_hal_write32(uint32_t byte_offset, uint32_t value)
 	hardware->store(BLOCK_MBX, byte_offset, value);
 }
 
+static void sleep_until_interrupt(void)
+{
+	enum irq_wait end;
+
+	if (!hardware->arm())
+		stop("the interrupt cannot be switched on");
+	end = hardware->wait_irq(BUS_WAIT_MOST_MS);
+	if (end == IRQ_BROKEN)
+		stop("the interrupt's device does not answer");
+	counts.interrupts += end == IRQ_CAME;
+	counts.timeouts += end == IRQ_TIMEOUT;
+}
+
 // The caller has served everything it saw. What came since holds the line
 // high, a level, so arming with work waiting wakes at once: none is lost.
 void mbx_hal_wait(void)
 {
 	need_attached("wait");
-	// The answer to a load shows that the stores before it have arrived.
-	// Otherwise the line could still be high for records already served.
+	// The answer to this load shows, too, that the stores before it have
+	// arrived. Otherwise the line could be high for records already served.
 	(void)hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);
-	if (!hardware->arm())
-		stop("the interrupt cannot be switched on");
-	switch (hardware->wait_irq(BUS_WAIT_MOST_MS)) {
-	case IRQ_CAME:
-		counts.interrupts++;
-		break;
-	case IRQ_TIMEOUT:
-		counts.timeouts++;
-		break;
-	case IRQ_SIGNAL:
-		break;
-	case IRQ_BROKEN:
-		stop("the interrupt's device does not answer");
-	}
+	sleep_until_interrupt();
 	look_at_epoch();
 }
 

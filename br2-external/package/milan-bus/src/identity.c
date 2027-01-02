@@ -16,11 +16,15 @@
 
 #define FIELD(word, name) mbx_field(word, name##_LSB, name##_WIDTH)
 
+static bool name_reads;
+
 static uint32_t read_word(const struct port *port, enum block block, uint32_t offset, const char *name)
 {
-	report("read %s", name);
+	if (name_reads)
+		report("read %s", name);
 	uint32_t value = port->load(block, offset);
-	report("  0x%08" PRIx32, value);
+	if (name_reads)
+		report("  0x%08" PRIx32, value);
 	return value;
 }
 
@@ -63,9 +67,9 @@ static const char *check_image(const struct port *port, const struct image_ident
 		return refusal("CHI_BUILD is 0: the image has no identity");
 	if (image && wanted->none)
 		return refusal("CHI_BUILD is %016" PRIx64 ": the image has an identity, name it", image);
-	if (!image)
+	if (!image && name_reads)
 		report("the image has no identity, going on as told");
-	else if (image != wanted->value)
+	if (image && image != wanted->value)
 		return refusal("CHI_BUILD is %016" PRIx64 ", not %016" PRIx64, image, wanted->value);
 	return NULL;
 }
@@ -120,10 +124,12 @@ static const char *check_features(const struct port *port)
 	return NULL;
 }
 
-const char *identity_check(const struct port *port, const struct image_identity *wanted)
+const char *identity_check(const struct port *port, const struct image_identity *wanted, bool in_the_log)
 {
-	const char *why = check_csr(port);
+	const char *why;
 
+	name_reads = in_the_log;
+	why = check_csr(port);
 	if (!why)
 		why = check_chi(port);
 	if (!why)

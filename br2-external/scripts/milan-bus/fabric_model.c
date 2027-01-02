@@ -11,7 +11,7 @@
 #include <sys/mman.h>
 
 // CHI_CONTRACT.md, written out: a wrong constant in the back end must not hide here
-enum { CHI_IRQ_STATUS = 0x20, CHI_IRQ_ENABLE = 0x24, RST_EPOCH = 0x720 };
+enum { CHI_IRQ_STATUS = 0x20, CHI_IRQ_ENABLE = 0x24, CHI_HOST_ALIVE = 0x2C, RST_EPOCH = 0x720 };
 
 static struct fabric_model *open_model;
 static int32_t seen;		// by this program: uio keeps it for each open file
@@ -33,6 +33,7 @@ struct fabric_model *fabric_model_new(void)
 	m->csr_id = 0x4D494C4E;
 	m->csr_version = 0x00030060;
 	m->rst_epoch = 1;
+	m->linux_us = 7200000000;	// Linux started two hours ago
 	m->chi[0x00 / 4] = 0x43480200;
 	m->chi[0x04 / 4] = 0x00006411;
 	m->chi[0x18 / 4] = 4;
@@ -65,18 +66,41 @@ void fabric_model_interrupt(struct fabric_model *m)
 
 void fabric_model_advance(struct fabric_model *m, uint32_t ms)
 {
-	while (ms--) {
+	fabric_model_advance_us(m, ms * UINT64_C(1000));
+}
+
+void fabric_model_advance_us(struct fabric_model *m, uint64_t us)
+{
+	const uint64_t end = m->linux_us + us;
+
+	while (m->linux_us / 1000 < end / 1000) {
+		m->linux_us = (m->linux_us / 1000 + 1) * 1000;
 		mbx_model_advance_ms(m->box, 1);
 		if (m->on_ms)
 			m->on_ms(m);
 		fabric_model_interrupt(m);
 	}
+	m->linux_us = end;
+}
+
+void fabric_model_reset_datapath(struct fabric_model *m)
+{
+	bool link[MBX_N_IF];
+
+	memcpy(link, m->box->link_up, sizeof(link));
+	mbx_model_reset(m->box);
+	memcpy(m->box->link_up, link, sizeof(link));
+	m->chi[CHI_IRQ_ENABLE / 4] = 0;
+	m->chi[CHI_HOST_ALIVE / 4] = 0;
+	m->rst_epoch = (m->rst_epoch + 1) & 0xFF;
 }
 
 static struct fabric_model *enter(void)
 {
 	if (++open_model->calls == open_model->kill_at)
 		raise(SIGKILL);
+	if (open_model->on_call)
+		open_model->on_call(open_model);
 	return open_model;
 }
 
@@ -123,7 +147,7 @@ static bool model_arm(void)
 
 	m->masked = false;
 	leave(m, CALL_ARM, BLOCK_CHI, 0, 1);
-	return !m->broken;
+	return !m->arm_fails;
 }
 
 static enum irq_wait model_wait_irq(unsigned most_ms)
@@ -132,8 +156,10 @@ static enum irq_wait model_wait_irq(unsigned most_ms)
 	enum irq_wait end = IRQ_TIMEOUT;
 
 	leave(m, CALL_WAIT, BLOCK_CHI, 0, most_ms);
-	for (unsigned ms = 0; m->came == seen && ms < most_ms; ms++)
-		fabric_model_advance(m, 1);
+	for (const uint64_t last = m->linux_us + most_ms * 1000; m->came == seen && m->linux_us < last;) {
+		const uint64_t next = (m->linux_us / 1000 + 1) * 1000;
+		fabric_model_advance_us(m, (next < last ? next : last) - m->linux_us);
+	}
 	if (m->came != seen)
 		end = IRQ_CAME;
 	seen = m->came;
@@ -141,9 +167,24 @@ static enum irq_wait model_wait_irq(unsigned most_ms)
 	return end;
 }
 
+static uint64_t model_clock_us(void)
+{
+	return open_model->linux_us;
+}
+
+static void model_sleep_us(unsigned us)
+{
+	struct fabric_model *m = enter();
+
+	fabric_model_advance_us(m, us);
+	leave(m, CALL_SLEEP, BLOCK_CHI, 0, us);
+}
+
 const struct port *fabric_model_open(struct fabric_model *m)
 {
-	static const struct port port = { model_load, model_store, model_arm, model_wait_irq };
+	static const struct port port = {
+		model_load, model_store, model_arm, model_wait_irq, model_clock_us, model_sleep_us,
+	};
 
 	open_model = m;
 	seen = m->came;

@@ -34,6 +34,9 @@ struct port {
 	// Linux masks the interrupt each time it comes; only this unmasks it
 	bool (*arm)(void);
 	enum irq_wait (*wait_irq)(unsigned most_ms);
+	// Linux's own clock, which no reset of the fabric touches
+	uint64_t (*clock_us)(void);
+	void (*sleep_us)(unsigned us);	// a signal may end it early
 };
 
 #endif

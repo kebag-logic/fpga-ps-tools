@@ -381,6 +381,23 @@ TEST_F(UioInterruptTest, ASignalEndsTheWaitEarly)
     EXPECT_LT(wait(5000, IRQ_SIGNAL), 1000);
 }
 
+// Against the C++ library's clock, which is CLOCK_MONOTONIC on Linux
+TEST_F(UioInterruptTest, TheClockAndTheSleepAreLinuxs)
+{
+    using namespace std::chrono;
+    const auto now = [] { return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count(); };
+    for (const unsigned us : {500u, 1100000u}) {  // below and above a second
+        const int64_t before = now();
+        const int64_t began = static_cast<int64_t>(port->clock_us());
+        port->sleep_us(us);
+        const int64_t ended = static_cast<int64_t>(port->clock_us());
+        EXPECT_GE(began, before);
+        EXPECT_LE(ended, now());
+        EXPECT_GE(ended - began, us);
+        EXPECT_LT(ended - began, us + 400000);
+    }
+}
+
 TEST_F(UioInterruptTest, ADeviceThatIsGoneIsNamed)
 {
     signal(SIGPIPE, SIG_IGN);
