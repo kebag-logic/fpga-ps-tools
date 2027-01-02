@@ -43,6 +43,7 @@ struct Kernel {
     int keeps_policy = SCHED_FIFO;
     int keeps_priority = 0;  // 0: the one that was asked for
     const char* status = "Name:\tmilan-bus\nVmLck:\t    1234 kB\n";
+    long timer_step_ns = 1;
     int asked_policy = -1, asked_priority = -1;
 } kernel;
 
@@ -57,6 +58,10 @@ const char* uio_open(const struct port** port) {
     return no_device;
 }
 
+int __wrap_clock_getres(clockid_t clock, struct timespec* step) {
+    *step = {0, kernel.timer_step_ns};
+    return clock == CLOCK_MONOTONIC ? 0 : -1;
+}
 int __wrap_mlockall(int flags) {
     errno = ENOMEM;
     return kernel.locks && flags == (MCL_CURRENT | MCL_FUTURE) ? 0 : -1;
@@ -279,6 +284,7 @@ TEST_P(RealTimeTest, IsNotStartedWithout) {
 }
 
 INSTANTIATE_TEST_SUITE_P(, RealTimeTest, testing::Values(
+    Refused{"Timers", [] { kernel.timer_step_ns = 10000000; }, "the kernel's timers are coarser than 1 ms"},
     Refused{"Lock", [] { kernel.locks = false; }, "the memory cannot be locked: Cannot allocate memory"},
     Refused{"Priority", [] { kernel.schedules = false; }, "no real-time priority 60: Operation not permitted"},
     Refused{"KeptPolicy", [] { kernel.keeps_policy = SCHED_RR; }, "the kernel did not keep SCHED_FIFO 60"},

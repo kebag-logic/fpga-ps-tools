@@ -5,7 +5,8 @@
 #ifndef REALTIME_H
 #define REALTIME_H
 
-// For the calling thread alone. Reports what the kernel then says it has.
+// For the calling thread alone. Refuses a kernel whose timers are too coarse for
+// a sleep of less than a tick (priorities.h, REST_US). Reports what the kernel then says it has.
 // NULL, or the refusal.
 const char *realtime_start(int priority);
 

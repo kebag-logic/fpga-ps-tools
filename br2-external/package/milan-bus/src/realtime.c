@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 
 #include "report.h"
 
@@ -29,7 +30,10 @@ static long locked_kib(void)
 const char *realtime_start(int priority)
 {
 	struct sched_param param = { .sched_priority = priority };
+	struct timespec step;
 
+	if (clock_getres(CLOCK_MONOTONIC, &step) || step.tv_sec || step.tv_nsec > 1000000)
+		return refusal("the kernel's timers are coarser than 1 ms: is CONFIG_HIGH_RES_TIMERS on?");
 	if (mlockall(MCL_CURRENT | MCL_FUTURE))
 		return refusal("the memory cannot be locked: %s", strerror(errno));
 	if (sched_setscheduler(0, SCHED_FIFO, &param))

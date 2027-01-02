@@ -50,7 +50,7 @@ BINARIES = {  # name: (the package's sources, the checkout's, link options, leas
     'test_bus': (BACK_END, (*LAYER, MODEL), [], 50),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
-                     wraps('mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 14),
+                     wraps('clock_getres mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 15),
     'test_uio': (('port.c', 'report.c', 'uio.c'), (), wraps('open access fstat flock mmap'), 51),
 }
 
@@ -150,6 +150,7 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
     ('a second program waits for the first', 'uio.c', 'LOCK_EX | LOCK_NB', 'LOCK_EX', 'test_uio', 'UioTest.AcceptsTheGoodTree'),
     ('a signal above 31 ends it without the way back', 'milan-bus.c', 'number <= SIGRTMAX', 'number < 32', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
+    ('timers of 10 ms pass', 'realtime.c', 'step.tv_nsec > 1000000', '0', 'test_program', 'RealTimeTest.IsNotStartedWithout/Timers'),
     ('memory of later allocations is not locked', 'realtime.c', 'MCL_CURRENT | MCL_FUTURE', 'MCL_CURRENT', 'test_program',
      'ProgramTest.RunsOnAnImageWithoutIdentityOnlyIfTold'),
     ('another priority', 'priorities.h', 'PRIORITY_CONTROL_LOOP 60', 'PRIORITY_CONTROL_LOOP 49', 'test_program',
