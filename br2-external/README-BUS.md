@@ -199,7 +199,13 @@ than 1 ms.
 `milan-bus.mk` names one commit of milan-fpga, the one the fabric was built
 from, and the commit of tsn-c-stack that it links to. Buildroot fetches both as
 archives from GitHub and compares them with `milan-bus.hash`. Nothing of them
-is copied here. The package's own files carry CERN-OHL-W-2.0, as the layer does.
+is copied here.
+
+The package's own files are under CERN-OHL-W-2.0, as the layer is. Its text is in
+[LICENSES](../LICENSES/CERN-OHL-W-2.0.txt), the same as in milan-fpga. These files
+have it, and each says so in its first lines: all in `package/milan-bus/src` and
+`scripts/milan-bus`, and `test_milan_bus.py` and `test_milan_bus_qemu.py` in
+`scripts`.
 
 For a newer commit: change both numbers and the hashes, then run the tests. They
 refuse a checkout that is not that commit or has changes.
@@ -221,22 +227,38 @@ scripts/test_milan_bus_qemu.py -m MILAN-FPGA-CHECKOUT -c ARM-COMPILER -p MILAN-B
 | --- | --- |
 | The layer's own tests of ADP, ACMP, MAAP, loop and driver pass through `bus.c` in the same number as without it | on a PC, on the layer's model of the fabric |
 | Each wrong word, map, address and option is refused by name; the wait, a real reset of the datapath, the order of the stores | the same |
-| A record that is not taken and work without an end leave time to others; ten passes of 1.85 ms stay in 20 ms; a normal run never rests | the same |
+| A record that is not taken and work without an end leave time to others; ten passes of 1.85 ms stay in 20 ms; with the tick as its only work the loop never rests | the same |
 | ADP killed before every call to the fabric or to Linux in its start, in two cycles and in the cycle that sends, then started again: it announces itself at the right time, and publications and face block are bit for bit as before | the same |
 | Faults planted in the back end are caught, each by the case that names it | the same |
 | `uio.c` on Linux's real interrupt code: 100 ticks, late, spurious and missing wake, two kills, a second program, how long a rest takes, the real-time priority | on the ARM in QEMU, which has no fabric: loads and stores go to the model |
 
+### On a board
+
+On 2 January 2027, with the fabric built from milan-fpga commit `3ebe2c67` and the
+program of sha256
+`d599bf1906014313c180e232bd6751b256ca7b3a8620d52c6a33ddcea09d7026`:
+
+- **Four runs of 10 s:** 1004 ticks in 10,049 ms each. Every wait was ended by
+  interrupt 61, none by its bound. The program, `/dev/uio0` and `/proc/interrupts`
+  counted the same: 1009 three times, then 1010. No rest.
+- **Three kills** with SIGKILL, 2550, 3661 and 2697 ms behind the start, at moments
+  drawn by chance. No interrupt came in the second after each. The next start found
+  16 old event records, took them out and ran as above.
+- **After the last run** every source was off and the line low. Linux had logged
+  nothing.
+- **A log line takes 20 ms on the serial console** (50 pairs, 19.9 to 20.0 ms each):
+  Linux, with `CONFIG_HZ=100`, looks only at its own ticks whether the line has left.
+  So the two lines behind the start of the tick are 40 of the 10,049 ms.
+
 Not shown:
 
-- On the board it has run once, for 10 s: each tick came by its interrupt, no wait
-  ended by its bound. A kill and a new start there are not shown yet.
+- A reset of the datapath, a lost interrupt or a run longer than 10 s on a board.
 - The order of loads and stores on the real processor. It is read from Linux's
-  sources only.
-- A load or store through the real mapping: QEMU has no fabric behind it.
+  sources only; no test looks for it.
 - The rests under a real flood of frames, and what the threads below then get.
 - The longest pause of the loop while the state is being saved. That part of the
   requirement comes with the saved state's back end.
-- How late a wake is under load. That is measured on the board.
+- How late a wake is, idle or under load.
 
 ## How to change it
 
