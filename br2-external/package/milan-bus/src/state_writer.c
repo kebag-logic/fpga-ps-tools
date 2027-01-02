@@ -10,6 +10,7 @@
 #include <semaphore.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <string.h>
 #include <time.h>
 
@@ -20,19 +21,20 @@
 // All memory is locked, so a stack of the usual 8 MiB would be taken whole.
 #define STACK_BYTES (64u * 1024u)
 
-enum { WENT_WELL = 0, RUNS = 1, FAILED = -1 };
+// Beside errno's values: no error, and yet the disk holds something else
+#define DISK_DIFFERS (-1)
 
 static struct {
 	pthread_t thread;
 	sem_t work;
-	int file;
+	struct state_file file;
+	const uint8_t *journal;
 	const char *path;
 	atomic_bool stopping;
 	atomic_int state;		// hands `job` over, both ways
 	struct writer_job job;
 	uint64_t given_us;
 	int last_reason;		// one line in the log for a row of the same error
-	atomic_uint refused;		// jobs that came while this one ran
 	atomic_uint syncs, failures, longest_sync_us;
 } writer;
 
@@ -44,40 +46,59 @@ static uint64_t clock_us(void)
 	return (uint64_t)now.tv_sec * 1000000u + (uint64_t)now.tv_nsec / 1000u;
 }
 
-static void say_if_too_long(uint64_t took_us, unsigned refused)
+// A disk can report success and have written something else, and the store reads
+// only memory. It would erase the last good save next.
+static int compare_with_disk(const struct journal_part *save)
 {
-	if (took_us <= SAVED_STATE_LIMIT_MS * UINT64_C(1000))
-		return;
-	report_aside("saved state: %s held a write for %" PRIu64 " ms, the store waits %u ms: that save failed%s", writer.path,
-		     took_us / 1000u, SAVED_STATE_LIMIT_MS,
-		     refused + 1u >= SAVED_STATE_TRIES ? ", and the change is given up until the next one" : "");
+	static _Alignas(STATE_FILE_ALIGN) uint8_t page[STATE_FILE_ALIGN];
+
+	for (uint32_t place = save->place - save->place % sizeof(page); place < save->place + save->bytes;
+	     place += sizeof(page)) {
+		if (!state_file_read(&writer.file, place, page, sizeof(page)))
+			return errno;
+		if (memcmp(page, writer.journal + place, sizeof(page)))
+			return DISK_DIFFERS;
+	}
+	return 0;
+}
+
+// 0, or what went wrong.
+static int carry_out(const struct writer_job *job)
+{
+	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes))
+		return errno;
+	if (!job->save.bytes)
+		return 0;
+	if (!state_file_sync(&writer.file))
+		return errno;
+	return compare_with_disk(&job->save);
 }
 
 static void do_job(void)
 {
-	const struct writer_job *job = &writer.job;
-	const bool good = state_file_write(writer.file, job->at, job->from, job->bytes) &&
-			  (!job->sync || state_file_sync(writer.file));
-	const int reason = good ? 0 : errno;
+	const bool ends_a_save = writer.job.save.bytes != 0;
+	const int reason = carry_out(&writer.job);
 	const uint64_t took_us = clock_us() - writer.given_us;
-	const unsigned refused = atomic_exchange(&writer.refused, 0u);
-	const bool synced = job->sync;
 
-	if (good && synced) {
+	if (reason)
+		atomic_fetch_add(&writer.failures, 1u);
+	else if (ends_a_save) {
 		atomic_fetch_add(&writer.syncs, 1u);
 		if (took_us > atomic_load(&writer.longest_sync_us))
 			atomic_store(&writer.longest_sync_us, took_us < UINT32_MAX ? (unsigned)took_us : UINT32_MAX);
 	}
-	if (!good)
-		atomic_fetch_add(&writer.failures, 1u);
-	atomic_store(&writer.state, good ? WENT_WELL : FAILED);
+	// From here on the loop may give the next job: writer.job and given_us are its own again
+	atomic_store(&writer.state, reason ? WRITER_FAILED : WRITER_WENT_WELL);
 
 	// The console is slow; the store need not wait for it, either
-	if (!good && reason != writer.last_reason)
-		report_aside("saved state: %s cannot be written: %s", writer.path, strerror(reason));
-	if (!good || synced)
+	if (reason && reason != writer.last_reason)
+		report_aside("saved state: %s cannot be written: %s", writer.path,
+			     reason == DISK_DIFFERS ? "the disk reports success and holds other bytes" : strerror(reason));
+	if (reason || ends_a_save)
 		writer.last_reason = reason;
-	say_if_too_long(took_us, refused);
+	if (took_us > SAVED_STATE_LIMIT_MS * UINT64_C(1000))
+		report_aside("saved state: the disk held a write to %s for %" PRIu64 " ms, the store waits only %u ms", writer.path,
+			     took_us / 1000u, SAVED_STATE_LIMIT_MS);
 }
 
 static void *work(void *unused)
@@ -85,7 +106,7 @@ static void *work(void *unused)
 	(void)unused;
 	for (;;) {
 		sem_wait(&writer.work);
-		if (atomic_load(&writer.state) == RUNS)
+		if (atomic_load(&writer.state) == WRITER_RUNS)
 			do_job();
 		if (atomic_load(&writer.stopping))
 			return NULL;
@@ -115,14 +136,14 @@ static int start_thread(void)
 	return wrong;
 }
 
-const char *writer_start(int file, const char *path)
+const char *writer_start(const struct state_file *file, const uint8_t *journal, const char *path)
 {
-	writer.file = file;
+	writer.file = *file;
+	writer.journal = journal;
 	writer.path = path;
 	writer.last_reason = 0;
 	atomic_store(&writer.stopping, false);
-	atomic_store(&writer.state, WENT_WELL);
-	atomic_store(&writer.refused, 0u);
+	atomic_store(&writer.state, WRITER_WENT_WELL);
 	atomic_store(&writer.syncs, 0u);
 	atomic_store(&writer.failures, 0u);
 	atomic_store(&writer.longest_sync_us, 0u);
@@ -131,23 +152,17 @@ const char *writer_start(int file, const char *path)
 	return wrong ? refusal("saved state: no thread to write it: %s", strerror(wrong)) : NULL;
 }
 
-bool writer_give(const struct writer_job *job)
+void writer_give(const struct writer_job *job)
 {
-	if (writer_busy() == RUNS) {
-		atomic_fetch_add(&writer.refused, 1u);
-		return false;
-	}
 	writer.job = *job;
 	writer.given_us = clock_us();
-	atomic_store(&writer.refused, 0u);
-	atomic_store(&writer.state, RUNS);
+	atomic_store(&writer.state, WRITER_RUNS);
 	sem_post(&writer.work);
-	return true;
 }
 
-int writer_busy(void)
+enum writer_state writer_state(void)
 {
-	return atomic_load(&writer.state);
+	return (enum writer_state)atomic_load(&writer.state);
 }
 
 struct writer_counts writer_counts(void)

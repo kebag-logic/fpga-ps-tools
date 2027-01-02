@@ -12,10 +12,12 @@
 #include "nvm_store.h"
 #include "report.h"
 #include "saved_state.h"
+#include "state_file.h"
 
 _Static_assert(MILAN_NVM_ERASE_TIMEOUT_MS == SAVED_STATE_LIMIT_MS && MILAN_NVM_PROGRAM_TIMEOUT_MS == SAVED_STATE_LIMIT_MS,
 	       "the store does not wait as long as a disk may need");
-_Static_assert(NVM_TXN_ATTEMPTS == SAVED_STATE_TRIES, "the log would be wrong on when a change is given up");
+_Static_assert(NVM_SLOT_BYTES > 0u && NVM_SLOT_BYTES % NVM_ERASE_BLOCK == 0u, "a slot is not whole erase blocks");
+_Static_assert(NVM_JOURNAL_SIZE % STATE_FILE_ALIGN == 0u, "the journal is not whole pages of the file");
 
 // NULL, or the refusal: the store's files were built with another shape than
 // this one. The port would then sync at the wrong page, and a save would not

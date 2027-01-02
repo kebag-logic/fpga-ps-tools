@@ -13,26 +13,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
 
 #include "report.h"
 #include "state_file.h"
 #include "state_writer.h"
 
-static struct saved_state_layout at;
+static struct saved_state_layout layout;
 static uint8_t *image;		// the journal: as the disk had it at the start, and every write since
-static int file;
+static struct state_file file;
 
 static bool in_journal(uint32_t address, uint32_t bytes)
 {
-	return address >= at.journal && bytes <= at.journal_bytes && address - at.journal <= at.journal_bytes - bytes;
+	return address >= layout.journal && bytes <= layout.journal_bytes &&
+	       address - layout.journal <= layout.journal_bytes - bytes;
 }
 
-static bool ends_a_save(uint32_t offset, uint32_t bytes)
+static bool ends_a_save(const struct journal_part *write)
 {
-	const uint32_t in_slot = offset % at.slot_bytes;
+	const uint32_t in_slot = write->place % layout.slot_bytes;
 
-	return in_slot < at.container_bytes && in_slot + bytes >= at.container_bytes;
+	return in_slot < layout.container_bytes && in_slot + write->bytes >= layout.container_bytes;
 }
 
 static int read_image(void *unused, uint32_t address, uint8_t *to, uint32_t bytes)
@@ -40,42 +40,43 @@ static int read_image(void *unused, uint32_t address, uint8_t *to, uint32_t byte
 	(void)unused;
 	if (!in_journal(address, bytes))
 		return -1;
-	memcpy(to, image + (address - at.journal), bytes);
+	memcpy(to, image + (address - layout.journal), bytes);
 	return 0;
 }
 
 static int program(void *unused, uint32_t address, const uint8_t *from, uint32_t bytes)
 {
 	(void)unused;
-	if (!bytes || bytes > at.page_bytes || address % at.page_bytes + bytes > at.page_bytes ||
-	    !in_journal(address, bytes) || writer_busy() == 1)
+	if (!bytes || bytes > layout.page_bytes || address % layout.page_bytes + bytes > layout.page_bytes ||
+	    !in_journal(address, bytes) || writer_state() == WRITER_RUNS)
 		return -1;
-	const uint32_t offset = address - at.journal;
-	const struct writer_job job = { offset, image + offset, bytes, ends_a_save(offset, bytes) };
+	struct writer_job job = { .write = { address - layout.journal, bytes } };
 
-	memcpy(image + offset, from, bytes);
-	return writer_give(&job) ? 0 : -1;
+	if (ends_a_save(&job.write))
+		job.save = (struct journal_part){ job.write.place - job.write.place % layout.slot_bytes, layout.container_bytes };
+	memcpy(image + job.write.place, from, bytes);
+	writer_give(&job);
+	return 0;
 }
 
 static int erase(void *unused, uint32_t address)
 {
-	const uint32_t block = address - address % at.block_bytes;
+	const uint32_t block = address - address % layout.block_bytes;
 
 	(void)unused;
-	if (!in_journal(block, at.block_bytes))
+	if (!in_journal(block, layout.block_bytes) || writer_state() == WRITER_RUNS)
 		return -1;
-	const uint32_t offset = block - at.journal;
-	const struct writer_job job = { offset, image + offset, at.block_bytes, false };
+	const struct writer_job job = { .write = { block - layout.journal, layout.block_bytes } };
 
-	if (writer_busy() != 1)
-		memset(image + offset, 0xff, at.block_bytes);
-	return writer_give(&job) ? 0 : -1;
+	memset(image + job.write.place, 0xff, layout.block_bytes);
+	writer_give(&job);
+	return 0;
 }
 
 static int busy(void *unused)
 {
 	(void)unused;
-	return writer_busy();
+	return writer_state();
 }
 
 static uint64_t now_us(void *unused)
@@ -87,20 +88,21 @@ static uint64_t now_us(void *unused)
 	return (uint64_t)now.tv_sec * 1000000u + (uint64_t)now.tv_nsec / 1000u;
 }
 
-const char *saved_state_open(const char *path, const struct saved_state_layout *layout, const struct nvm_flash **port)
+const char *saved_state_open(const char *path, const struct saved_state_layout *of_the_store,
+			     const struct nvm_flash **port)
 {
 	static const struct nvm_flash calls = { read_image, program, erase, busy, now_us, NULL };
 	const char *why;
 
-	at = *layout;
-	image = aligned_alloc(STATE_FILE_ALIGN, at.journal_bytes);
+	layout = *of_the_store;
+	image = aligned_alloc(STATE_FILE_ALIGN, layout.journal_bytes);
 	if (!image)
-		return refusal("saved state: no memory for %u bytes", (unsigned)at.journal_bytes);
-	why = state_file_open(path, at.journal, image, at.journal_bytes, &file);
+		return refusal("saved state: no memory for %u bytes", (unsigned)layout.journal_bytes);
+	why = state_file_open(path, layout.journal, image, layout.journal_bytes, &file);
 	if (!why) {
-		why = writer_start(file, path);
+		why = writer_start(&file, image, path);
 		if (why)
-			close(file);
+			state_file_close(&file);
 	}
 	if (why) {
 		free(image);
@@ -120,6 +122,6 @@ struct saved_state_counts saved_state_counts(void)
 void saved_state_close(void)
 {
 	writer_stop();
-	close(file);
+	state_file_close(&file);
 	free(image);
 }

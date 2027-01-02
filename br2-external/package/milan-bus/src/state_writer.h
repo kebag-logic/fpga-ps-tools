@@ -9,27 +9,36 @@
 #ifndef STATE_WRITER_H
 #define STATE_WRITER_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
-struct writer_job {
-	uint32_t at;		// in the journal
-	const uint8_t *from;	// stays as it is until the job has ended
+#include "state_file.h"
+
+struct journal_part {
+	uint32_t place;		// from the journal's first byte
 	uint32_t bytes;
-	bool sync;		// and then all that was written is on the disk
+};
+
+struct writer_job {
+	struct journal_part write;
+	// 0 bytes: nothing more. Else this write ends that save: it is synced, and
+	// then the disk is asked whether it has it.
+	struct journal_part save;
 };
 
 struct writer_counts {
-	uint32_t syncs, failures;
-	uint32_t longest_sync_us;	// from writer_give to the sync's end
+	uint32_t syncs, failures;	// saves that the disk has; jobs that failed
+	uint32_t longest_sync_us;	// from writer_give until the disk has shown the save
 };
 
-// `path` is for the log. NULL, or the refusal.
-const char *writer_start(int file, const char *path);
-// False, and nothing is done, while a job runs.
-bool writer_give(const struct writer_job *job);
-// 1 while a job runs, 0 when the last one went well, -1 when it failed.
-int writer_busy(void);
+enum writer_state { WRITER_FAILED = -1, WRITER_WENT_WELL = 0, WRITER_RUNS = 1 };
+
+// Writes from `journal`, whose part a job names stays as it is until the job has
+// ended. `path` is for the log. NULL, or the refusal.
+const char *writer_start(const struct state_file *file, const uint8_t *journal, const char *path);
+// Not while a job runs.
+void writer_give(const struct writer_job *job);
+// Of the job that was given last.
+enum writer_state writer_state(void);
 struct writer_counts writer_counts(void);
 // Waits for the job that runs.
 void writer_stop(void);

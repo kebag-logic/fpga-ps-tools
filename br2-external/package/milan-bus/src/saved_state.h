@@ -14,10 +14,9 @@
 // MILAN_NVM_ERASE_TIMEOUT_MS and MILAN_NVM_PROGRAM_TIMEOUT_MS in our build.
 // A flash chip's 50 ms for a page are too short for a disk, which may hold a
 // write or a sync for seconds: the store would count a save as failed that
-// succeeds, and give the change up after SAVED_STATE_TRIES. A long limit costs
-// nothing, the loop never waits for the disk. store_layout.h holds the store to it.
+// succeeds, and in the end give the change up. A long limit costs nothing, the
+// loop never waits for the disk. store_layout.h holds the store to it.
 #define SAVED_STATE_LIMIT_MS 30000u
-#define SAVED_STATE_TRIES 3u
 
 // Where the store puts what, in bytes. store_layout.h takes it from the store.
 struct saved_state_layout {
@@ -30,13 +29,14 @@ struct saved_state_layout {
 };
 
 struct saved_state_counts {
-	uint32_t syncs, failures;
-	uint32_t longest_sync_us;	// from the program of a container's last page until it is on the disk
+	uint32_t syncs, failures;	// saves that the disk has; writes that failed
+	uint32_t longest_sync_us;	// from the program of a container's last page until the disk has shown the save
 };
 
 // Opens the file, or makes it, and starts the thread that writes it. `path`
 // must stay. NULL, or the refusal: then there is no port.
-const char *saved_state_open(const char *path, const struct saved_state_layout *layout, const struct nvm_flash **port);
+const char *saved_state_open(const char *path, const struct saved_state_layout *of_the_store,
+			     const struct nvm_flash **port);
 struct saved_state_counts saved_state_counts(void);
 // Waits for a write that runs.
 void saved_state_close(void);
