@@ -33,7 +33,7 @@ KILLED = r'\nkilled: signal 9, '
 def build(checkout, compiler, work):
     ctrl, source = checkout / 'sw/firmware/ctrl', pc.PACKAGE / 'src'
     include = [f'-I{folder}' for folder in (source, pc.TESTS, *(ctrl / name for name in ('mbx', 'chi', 'hal', 'plat', 'loop', 'host')),
-                                            checkout / 'third_party/tsn-c-stack/include')]
+                                            checkout / 'sw/firmware/ctrl_nvm', checkout / 'third_party/tsn-c-stack/include')]
     rename = ['-Dmain=milan_bus_main', '-c', source / 'milan-bus.c', '-o', work / 'milan-bus.o']
     files = [path for path in sorted(source.glob('*.c')) if path.name != 'milan-bus.c']
     files += [pc.TESTS / 'fabric_model.c', pc.TESTS / 'qemu_program.c', *(ctrl / name for name in (*pc.LAYER, pc.MODEL))]

@@ -12,8 +12,15 @@ MILAN_BUS_TSN_VERSION = 5a07d9b7d87298f04b15aa28f0304ec88b0aef81
 MILAN_BUS_SITE = $(call github,kebag-logic,milan-fpga,$(MILAN_BUS_VERSION))
 MILAN_BUS_TSN_SOURCE = tsn-c-stack-$(MILAN_BUS_TSN_VERSION).tar.gz
 MILAN_BUS_EXTRA_DOWNLOADS = $(call github,kebag-logic,tsn-c-stack,$(MILAN_BUS_TSN_VERSION))/$(MILAN_BUS_TSN_SOURCE)
-MILAN_BUS_LICENSE = CERN-OHL-W-2.0, MIT (tsn-c-stack)
-MILAN_BUS_LICENSE_FILES = LICENSE third_party/tsn-c-stack/LICENSE
+MILAN_BUS_LICENSE = CERN-OHL-W-2.0, MIT (tsn-c-stack, sw/firmware/ctrl_nvm with its generated nvm_shape_gen.h)
+MILAN_BUS_LICENSE_FILES = LICENSE LICENSE-MIT third_party/tsn-c-stack/LICENSE
+
+# milan-fpga offers sw/firmware/ctrl_nvm under GPL-2.0 or MIT and has no MIT text
+# (kebag-logic/milan-fpga#1441)
+define MILAN_BUS_ADD_LICENSE_MIT
+	cp $(MILAN_BUS_PKGDIR)/LICENSE-MIT $(@D)/LICENSE-MIT
+endef
+MILAN_BUS_POST_EXTRACT_HOOKS += MILAN_BUS_ADD_LICENSE_MIT
 
 define MILAN_BUS_EXTRACT_TSN
 	mkdir -p $(@D)/third_party/tsn-c-stack
@@ -25,9 +32,9 @@ MILAN_BUS_POST_EXTRACT_HOOKS += MILAN_BUS_EXTRACT_TSN
 MILAN_BUS_CTRL = $(@D)/sw/firmware/ctrl
 
 define MILAN_BUS_BUILD_CMDS
-	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -std=gnu11 -Wall -Wextra -Werror -pthread \
 		$(addprefix -I$(MILAN_BUS_CTRL)/,mbx chi hal plat loop) \
-		-I$(@D)/third_party/tsn-c-stack/include \
+		-I$(@D)/sw/firmware/ctrl_nvm -I$(@D)/third_party/tsn-c-stack/include \
 		-o $(@D)/milan-bus $(wildcard $(MILAN_BUS_PKGDIR)/src/*.c) \
 		$(MILAN_BUS_CTRL)/mbx/mbx.c $(MILAN_BUS_CTRL)/loop/ctrl_loop.c
 endef
