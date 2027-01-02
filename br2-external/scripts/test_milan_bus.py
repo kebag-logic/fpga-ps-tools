@@ -50,7 +50,7 @@ BINARIES = {  # name: (the package's sources, the checkout's, link options, leas
     'test_bus': (BACK_END, (*LAYER, MODEL), [], 50),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
-                     wraps('clock_getres mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 16),
+                     wraps('clock_getres mlockall sched_setscheduler sched_getscheduler sched_getparam fopen isatty tcdrain'), 17),
     'test_uio': (('port.c', 'report.c', 'uio.c'), (), wraps('open access fstat flock mmap'), 51),
 }
 
@@ -150,6 +150,11 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
     ('a second program waits for the first', 'uio.c', 'LOCK_EX | LOCK_NB', 'LOCK_EX', 'test_uio', 'UioTest.AcceptsTheGoodTree'),
     ('its own log stops it behind &', 'milan-bus.c', '	signal(SIGTTOU, SIG_IGN);\n', '', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
+    ('the time begins behind the two log lines, the ticks before', 'milan-bus.c', 'BUS_WAIT_MOST_MS);\n\n	run(',
+     'BUS_WAIT_MOST_MS);\n	const uint64_t late = port->clock_us();\n#define tick_on late\n	run(', 'test_program',
+     'ProgramTest.TicksAndTimeAreOfTheSameSpanOnASlowConsole'),
+    ('a slow console shortens the run', 'milan-bus.c', 'const uint64_t began = port->clock_us();', 'const uint64_t began = port->clock_us() - 40000;',
+     'test_program', 'ProgramTest.TicksAndTimeAreOfTheSameSpanOnASlowConsole'),
     ('a signal above 31 ends it without the way back', 'milan-bus.c', 'number <= SIGRTMAX', 'number < 32', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
     ('timers of 10 ms pass', 'realtime.c', 'step.tv_nsec > 1000000', '0', 'test_program', 'RealTimeTest.IsNotStartedWithout/Timers'),

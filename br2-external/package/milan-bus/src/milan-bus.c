@@ -132,11 +132,14 @@ static bool parse(int count, char **text, struct options *options)
 // What we keep over it, and why:
 //   options, priority, /dev/uio0       not the fabric's
 //   Linux's count and mask of 61       one wait may return early, which is always right
-//   told_to_end, began, rest.c's times Linux's
+//   told_to_end, rest.c's times        Linux's, as are the two times in main and run
 //   centiseconds, bus_counts           tallies of the whole run
 //   mbx.c's count of sent frames       orders frames that wait together; none waits after a reset
 // Everything else is set anew here, in bus_attach_again or in mbx_open.
-static void open_loop(const char *why_not_attached, struct ctrl_loop *loop, struct old_records *old)
+//
+// Returns Linux's time right before the tick goes on.
+static uint64_t open_loop(const struct port *port, const char *why_not_attached, struct ctrl_loop *loop,
+			  struct old_records *old)
 {
 	static const uint64_t no_mac[MBX_N_IF];	// no channel is open, so no frame is compared with it
 
@@ -146,18 +149,23 @@ static void open_loop(const char *why_not_attached, struct ctrl_loop *loop, stru
 	if (!fresh_mailbox(old))
 		stop("the mailbox has another contract: ID 0x%08" PRIx32 ", CAPS 0x%08" PRIx32,
 		     mbx_hal_read32(MBX_REG_ID), mbx_hal_read32(MBX_REG_CAPS));
-	if (!ctrl_loop_add_tick(loop, on_centisecond) || !ctrl_loop_open(loop, 0, no_mac))
+	if (!ctrl_loop_add_tick(loop, on_centisecond))
+		stop("the control loop takes no tick");
+	const uint64_t tick_on = port->clock_us();
+	if (!ctrl_loop_open(loop, 0, no_mac))
 		stop("the control loop does not open");
+	return tick_on;
 }
 
-// Until a signal or the end of the time.
-static void run(const struct port *port, uint64_t began, uint32_t seconds, struct ctrl_loop *loop)
+// Until a signal or the end of the time, which begins here: a slow console before it takes nothing from it.
+static void run(const struct port *port, uint32_t seconds, struct ctrl_loop *loop)
 {
+	const uint64_t began = port->clock_us();
 	uint32_t reported = bus_counts().attaches;
 
 	while (!told_to_end && (!seconds || port->clock_us() - began < seconds * UINT64_C(1000000))) {
 		if (bus_pass() == BUS_ATTACH_AGAIN) {
-			open_loop(bus_attach_again(), loop, NULL);
+			open_loop(port, bus_attach_again(), loop, NULL);
 			continue;
 		}
 		// Not before the pass: the console is slow, and CHI_HOST_ALIVE waits for nobody
@@ -191,13 +199,14 @@ int main(int count, char **text)
 		why = realtime_start(PRIORITY_CONTROL_LOOP);
 	if (why)
 		stop("%s", why);
-	open_loop(bus_attach(port, &options.image), &loop, &old);
+	// The last line compares the ticks with this time, so both begin together. Not behind the two lines
+	// below: each waits for the serial port, 20 ms on the board, and the mailbox counts meanwhile.
+	const uint64_t tick_on = open_loop(port, bus_attach(port, &options.image), &loop, &old);
 	report("taken out of the mailbox: %u old event records, %u old frames", old.events, old.frames);
 	report("the loop runs, longest wait %u ms", BUS_WAIT_MOST_MS);
 
-	const uint64_t began = port->clock_us();
-	run(port, began, options.seconds, &loop);
-	const uint64_t ran_ms = (port->clock_us() - began) / 1000;
+	run(port, options.seconds, &loop);
+	const uint64_t ran_ms = (port->clock_us() - tick_on) / 1000;
 
 	if (bus_state() == BUS_GO)
 		fresh_mailbox(NULL);

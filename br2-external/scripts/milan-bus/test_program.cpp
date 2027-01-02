@@ -44,6 +44,7 @@ struct Kernel {
     int keeps_priority = 0;  // 0: the one that was asked for
     const char* status = "Name:\tmilan-bus\nVmLck:\t    1234 kB\n";
     long timer_step_ns = 1;
+    unsigned line_takes_ms = 0;  // on the console; 0: no console
     int asked_policy = -1, asked_priority = -1;
 } kernel;
 
@@ -77,6 +78,11 @@ int __wrap_sched_getscheduler(pid_t) {
 }
 int __wrap_sched_getparam(pid_t, struct sched_param* param) {
     param->sched_priority = kernel.keeps_priority ? kernel.keeps_priority : kernel.asked_priority;
+    return 0;
+}
+int __wrap_isatty(int) { return kernel.line_takes_ms != 0; }
+int __wrap_tcdrain(int) {
+    fabric_model_advance(fabric, kernel.line_takes_ms);
     return 0;
 }
 FILE* __real_fopen(const char* path, const char* mode);
@@ -152,6 +158,22 @@ TEST_F(ProgramTest, RunsOnAnImageWithoutIdentityOnlyIfTold) {
     told = run({"--image", "0123456789abcdef", "--seconds", "2"});
     EXPECT_EQ(told.code, 1);
     EXPECT_THAT(told.text, HasSubstr("\nSTOP: CHI_BUILD is 0: the image has no identity\n"));
+}
+
+// Measured on the board, 50 times: each of the two lines behind the start of the tick takes 20 ms, for HZ is 100.
+TEST_F(ProgramTest, TicksAndTimeAreOfTheSameSpanOnASlowConsole) {
+    kernel.line_takes_ms = 20;
+    const Result told = run({"--image-without-identity", "--seconds", "1"});
+    ASSERT_EQ(told.code, 0) << told.text;
+    unsigned ticks = 0, ms = 0;
+    ASSERT_THAT(told.text, HasSubstr("\nGOOD: "));
+    ASSERT_EQ(std::sscanf(std::strstr(told.text.c_str(), "GOOD:"), "GOOD: %u centiseconds in %u ms", &ticks, &ms), 2);
+    // The two lines, then the whole second, then at most the rest of a tick
+    EXPECT_GE(ms, 20u + 20 + 1000);
+    EXPECT_LE(ms, 20u + 20 + 1000 + 10);
+    // The last tick may just have woken the program
+    EXPECT_GE(ticks + 1, ms / 10);
+    EXPECT_LE(ticks, ms / 10);
 }
 
 TEST_F(ProgramTest, RunsOnTheImageItIsToldOf) {

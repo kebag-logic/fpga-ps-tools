@@ -15,9 +15,9 @@ milan-bus --image 0123456789abcdef [--seconds N]
 
 `--image` is the value that `CHI_BUILD` must have. Images that answer 0 have no
 identity: the program says so and goes on only with `--image-without-identity`.
-One of the two must be given. With `--seconds` the program ends by itself after
-that time on Linux's clock, which a reset of the fabric does not touch; without
-it, at a signal. The last line begins with `GOOD`, `STOP` or `NO WINDOW` (exit
+One of the two must be given. With `--seconds` the loop runs for that time on
+Linux's clock, which a reset of the fabric does not touch; without it, until a
+signal. The last line begins with `GOOD`, `STOP` or `NO WINDOW` (exit
 code 0, 1 or 2); wrong options give 64.
 
 ## The log
@@ -61,7 +61,7 @@ run, all attaches together:
 
 | Number | Meaning |
 | --- | --- |
-| centiseconds, ms | ticks of the mailbox that the loop has counted, and the time on Linux's clock. They agree to one tick, except that each reset of the datapath costs up to 12 ms |
+| centiseconds, ms | ticks of the mailbox that the loop has counted, and the time on Linux's clock, both from the moment the tick goes on. So the ms hold the two log lines behind it, too: 20 ms each on the board's console. The last tick may not be counted any more: ms / 10, or one less, except that each reset of the datapath costs up to 12 ms |
 | attach(es) | 1, and one more for each reset of the datapath |
 | passes | turns of the loop, each one a write of `CHI_HOST_ALIVE` |
 | interrupts | waits that interrupt 61 ended: about 100 in a second, more with traffic |
@@ -224,7 +224,8 @@ scripts/test_milan_bus_qemu.py -m MILAN-FPGA-CHECKOUT -c ARM-COMPILER -p MILAN-B
 
 Not shown:
 
-- Nothing of it has run on a board.
+- On the board it has run once, for 10 s: each tick came by its interrupt, no wait
+  ended by its bound. A kill and a new start there are not shown yet.
 - The order of loads and stores on the real processor. It is read from Linux's
   sources only.
 - A load or store through the real mapping: QEMU has no fabric behind it.
