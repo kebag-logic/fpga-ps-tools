@@ -15,6 +15,7 @@ the small one here. Faults inside the records are then left out.
 It does not show the ARM, Linux's interrupt code, or what a hang looks like.
 """
 import concurrent.futures
+import fcntl
 import os
 import re
 import signal
@@ -29,7 +30,7 @@ from test_milan_window import check_no_folder, lay_out  # noqa: E402
 
 SOURCE = os.path.join(HERE, '../package/milan-window/src/milan-irq.c')
 CLEAN = 'wrong 0, reload 0, sources off, line low, ring empty'
-MBX, CHI = 1 << 12, 2 << 12
+CSR, MBX, CHI = 0, 1 << 12, 2 << 12
 NOW_MS, EVT_HEAD = 0x10, 0x60
 LATE = 'posts-w6=6 slow-read=8 late-w6='  # two records in the second interrupt, and then the program is away
 OWN = object()  # only with the small model: the fault is in its records
@@ -46,15 +47,22 @@ CASES = (  # name, faults, arguments, exit code, text in the last line, [what th
     ('clean up when nothing is on', '', '-c', 0, 'GOOD: sources off'),
     ('wrong CHI_ID', 'chi+000=0', '-n 2', 1, 'CHI_ID is 0x00000000', 'stores 0,'),
     ('wrong CHI_ID, clean up', 'chi+000=0', '-c', 1, 'CHI_ID is 0x00000000', 'stores 0,'),
+    ('wrong CHI_HOST', 'chi+004=0x3211', '-n 2', 1, 'CHI_HOST is 0x00003211', 'stores 0,'),
+    ('wrong CSR_ID', 'csr+000=0', '-n 2', 1, 'CSR_ID is 0x00000000', 'stores 0,'),
     ('wrong MBX_ID', 'mbx+000=0x4d420204', '-n 2', 1, 'MBX_ID is 0x4d420204', 'stores 0,'),
     ('wrong MBX_CAPS', 'mbx+004=0x00071015', '-n 2', 1, 'MBX_CAPS is 0x00071015', 'stores 0,'),
     ('IRQ_ENABLE is on', 'mbx+00c=0x100', '-n 2', 1, 'IRQ_ENABLE is 0x00000100', 'stores 0,'),
     ('CHI_IRQ_ENABLE is on', 'chi+024=1', '-n 2', 1, 'CHI_IRQ_ENABLE is 0x00000001', 'stores 0,'),
     ('TICK_CTL is on', 'mbx+018=1', '-n 2', 1, 'TICK_CTL is 0x00000001', 'stores 0,'),
     ('MBX_BUS_ERR is not 0', 'mbx+070=3', '-n 2', 1, 'MBX_BUS_ERR is 0x00000003', 'stores 0,'),
+    ('CHI_BUS_ERR is not 0', 'chi+034=1', '-n 2', 1, 'CHI_BUS_ERR is 0x00000001', 'stores 0,'),
     ('no line in /proc/interrupts', 'no-line', '-n 2', 1, '/proc/interrupts has 0 lines', 'stores 0,'),
     ('interrupt before any source', 'ghost=0', '-n 2', 1, 'came before any source was on', 'stores 0,'),
     ('ring never empty', 'foreign=1', '-n 2', 1, 'the ring does not get empty', 'sources off, line low'),
+    ('interrupt 50 ms after W1', 'ghost-ms=50', '-n 2', 1, 'came before any source was on', 'stores 0,'),
+    ('EVT bit not set', 'mbx+008=0', '-n 2', 1, 'interrupt 1, but CHI_IRQ_STATUS 0x00000001 and IRQ_STATUS 0x00000000'),
+    ('MBX bit not set', 'chi+020=0', '-n 2', 1, 'interrupt 1, but CHI_IRQ_STATUS 0x00000000 and IRQ_STATUS'),
+    ('a wait that never ends: the alarm', 'no-interrupt stuck', '-n 2', 1, 'STOP: signal 14, way back done'),
     ('EVT_HEAD stands still', 'mbx+060=8', '-n 2', 1, 'interrupt 1 with an empty ring', 'sources off, line low'),
     ('head not on a record', 'odd-head', '-n 2', 1, 'does not fit to EVT_TAIL', 'sources off', OWN),
     ('EVT_TAIL ignored', f'ignored={MBX + 0x64}', '-n 2', 1, 'EVT_TAIL reads 0x0000 after', 'sources off'),
@@ -79,15 +87,20 @@ CASES = (  # name, faults, arguments, exit code, text in the last line, [what th
     ('away for 100 ms before a W6', f'{LATE}100', '-n 10', 0, 'GOOD: 10 interrupts with a tick'),
     ('away for 250 ms before a W6', f'{LATE}250', '-n 10', 1, 'STOP: a record for 11 ticks: the ring was full'),
     ('program away for 200 ms', 'asleep=200 quiet', '-n 2', 1, 'the ring was full'),
-    ('RST_EPOCH moves', 'epoch', '-n 9', 1, 'RST_EPOCH changed, 0x00000001 to 0x00000002'),
-    ('link lost', 'link', '-n 9', 1, 'MAC_STATUS changed, 0x0000000d to 0x0000000c'),
+    ('interrupt in the last second, after the way back', 'ghost=11', '-n 2', 1, 'interrupt 61 came after the sources were off'),
+    ('VERSION moves', f'moves={CSR + 4}', '-n 9', 1, 'VERSION changed, 0x00030060 to 0x00030061'),
+    ('MBX_BUS_ERR counts', f'moves={MBX + 0x70}', '-n 9', 1, 'MBX_BUS_ERR changed, 0x00000000 to 0x00000001'),
+    ('CHI_BUS_ERR counts', f'moves={CHI + 0x34}', '-n 9', 1, 'CHI_BUS_ERR changed, 0x00000000 to 0x00000001'),
+    ('FILTER_MISMATCH may count', f'moves={MBX + 0x74}', '-n 9', 0, 'GOOD: 9 interrupts'),
+    ('RST_EPOCH moves', f'moves={CSR + 0x720}', '-n 9', 1, 'RST_EPOCH changed, 0x00000001 to 0x00000002'),
+    ('MAC_STATUS moves', f'moves={CSR + 0x110}', '-n 9', 1, 'MAC_STATUS changed, 0x0000000d to 0x0000000e'),
     ('tick does not go off', f'keeps={MBX + 0x18}', '-n 2', 1, 'way back does not read back as right', 'sources ON'),
     ('chi enable does not go off', f'keeps={CHI + 0x24}', '-n 2', 1, 'way back does not read back as right', 'sources ON'),
 )
 # The program itself is made wrong: the write must not reach the model
 MUTANTS = (  # name, old text, new text
     ('CHI_RELOAD with its key', 'set("W4", CHI, CHI_ENABLE, "CHI_IRQ_ENABLE", 1)',
-     'set("W4", CHI, 0x028, "CHI_RELOAD", 0x52454c44)', 'write of 0x52454c44 to chi+0x028'),
+     'set("W4", CHI, 0x028, "CHI_RELOAD", 0x524c4f44)', 'write of 0x524c4f44 to chi+0x028'),
     ('1 to CHI_RELOAD', 'set("W4", CHI, CHI_ENABLE,', 'set("W4", CHI, CHI_ENABLE + 4,', 'write of 0x00000001 to chi+0x028'),
     ('IRQ_ENABLE with more bits', '"IRQ_ENABLE", EVT_BIT)', '"IRQ_ENABLE", 0x1ff)', 'write of 0x000001ff to mbx+0x00c'),
     ('a write to csr', 'set("W3", MBX, IRQ_ENABLE,', 'set("W3", CSR, IRQ_ENABLE,', 'write of 0x00000100 to csr+0x00c'),
@@ -152,6 +165,14 @@ def refusals(program, results):
             _, model, said = run(program, 'trace', '-n 2', root)
         check(f'record of the load: {name}', 'code 1, stores 0,' in model[0] and 'loads 0,' in model[1]
               and ('file was empty' if planted == bytes(4) else 'no record of a loaded fabric') in said[-1], said[-1], results)
+    with tempfile.TemporaryDirectory(prefix='milan-irq-') as root:
+        lay_out(root)
+        os.makedirs(os.path.join(root, 'proc'))
+        with open(os.path.join(root, 'dev/uio0')) as device:
+            fcntl.flock(device, fcntl.LOCK_EX)
+            _, model, said = run(program, 'trace', '-n 2', root)
+        check('a second one beside it', 'code 1, stores 0,' in model[0] and 'loads 0,' in model[1]
+              and said[-1] == 'STOP: another milan-irq is running', said[-1], results)
     with tempfile.TemporaryDirectory(prefix='milan-irq-') as work:
         check_no_folder(SOURCE, work, '-n 2', lambda *result: check(*result, results))
     for arguments in ('-n 5x', '-n 0', '-n -1', '-n 101', '-n 2 -c', '-n 2 more', '-x', ''):

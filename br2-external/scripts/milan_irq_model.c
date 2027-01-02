@@ -12,6 +12,7 @@
  * With -DREAL_UIO the device and the interrupt are Linux's own, on an ARM in
  * QEMU: "LINE 1" or "LINE 0" asks whoever holds the console to move QEMU's
  * interrupt input, and an Enter says that it is done. The folder is then "".
+ * See test_milan_irq_qemu.py.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -37,7 +38,7 @@ static struct model {
 	int head_fresh;
 	/* the fabric */
 	uint64_t us;
-	uint32_t chi_enable, epoch, mac;
+	uint32_t chi_enable;
 	int stuck_high, served, taken, slow, late;
 #ifdef MBX_MODEL
 	uint32_t ms_bias;
@@ -50,6 +51,7 @@ static struct model {
 	/* Linux */
 	int armed, told;
 	uint32_t uio_count, uio_read, linux_count;
+	uint64_t alarm;		/* when SIGALRM comes, in us; 0 never */
 } *m;
 
 static const char *faults = "";
@@ -202,7 +204,7 @@ static void linux_step(void)
 		if (fault_is("double", m->uio_count))
 			m->uio_count++;
 	}
-	if (fault("ghost", &value) && m->stores >= value && m->stores < 1000) {
+	if ((fault("ghost", &value) && m->stores >= value) || (fault("ghost-ms", &value) && m->us / 1000 >= (uint64_t)value)) {
 		m->uio_count++;		/* an interrupt without a source */
 		m->linux_count++;
 		m->armed = 0;
@@ -228,6 +230,10 @@ static void pass(uint64_t us)
 		if (fault("foreign", &value) && m->us / 1000 % value == 0)
 			box_event(m->us / 1000 / value % 2 ? 5 : 6);
 		linux_step();
+		if (m->alarm && m->us >= m->alarm) {
+			m->alarm = 0;
+			kill(getpid(), SIGALRM);
+		}
 	}
 	linux_step();
 }
@@ -268,11 +274,13 @@ static uint32_t model_load(const volatile void *at)
 		value = offset == 0 ? 0x43480200 : offset == 4 ? 0x6411 : offset == 0x20 ? (uint32_t)line() :
 			offset == 0x24 ? m->chi_enable : 0;
 	else
-		value = offset == 0 ? 0x4d494c4e : offset == 4 ? 0x30060 : offset == 0x720 ? m->epoch :
-			offset == 0x110 ? m->mac : 0;
+		value = offset == 0 ? 0x4d494c4e : offset == 4 ? 0x30060 : offset == 0x720 ? 1 :
+			offset == 0x110 ? 0xd : 0;
 	snprintf(name, sizeof(name), "%s+%03x", map == M_MBX ? "mbx" : map == M_CHI ? "chi" : "csr", offset);
 	if (fault(name, &planted))
 		value = planted;
+	if (fault("moves", &planted) && planted == (long)((uint32_t)map << 12 | offset) && m->served)
+		value++;
 	if (map == M_MBX && offset == 0x60) {
 		m->head_read = value;
 		m->head_fresh = 1;
@@ -283,7 +291,7 @@ static uint32_t model_load(const volatile void *at)
 	return value;
 }
 
-/* The list once more, written from NEXT2's table and not from the program */
+/* The list once more, written from the table in README-FABRIC.md and not from the program */
 static int right_store(int map, uint32_t offset, uint32_t value)
 {
 	if (map == M_MBX && offset == 0x064)
@@ -333,8 +341,6 @@ static void model_store(volatile void *at, uint32_t value)
 		if (fault("posts-w6", &planted))
 			box_event(planted);
 		m->stuck_high = fault("stuck-high", NULL);
-		m->epoch += fault("epoch", NULL);
-		m->mac ^= fault("link", NULL);
 	}
 	linux_step();
 	hit("at-store", m->stores);
@@ -395,6 +401,8 @@ static int model_poll(struct pollfd *wait, nfds_t n, int ms)
 
 	(void)n;
 	hit("at-call", ++m->calls);
+	if (fault("stuck", NULL) && box_read(0x18) & 1)
+		until += 100000000;	/* poll() does not keep its time while the tick is on */
 	linux_step();
 #ifdef REAL_UIO
 	for (;;) {
@@ -415,6 +423,15 @@ static int model_poll(struct pollfd *wait, nfds_t n, int ms)
 	wait->revents = POLLIN;
 	return 1;
 }
+
+#ifndef REAL_UIO
+static unsigned int model_alarm(unsigned int seconds)
+{
+	m->alarm = m->us + seconds * UINT64_C(1000000);
+	return 0;
+}
+#define alarm(...) model_alarm(__VA_ARGS__)
+#endif
 
 /* Linux's files that change while the program runs */
 static void model_files(const char *root)
@@ -476,6 +493,7 @@ static int child(int argc, char **argv)
 
 	m->uio_file = -1;
 	m->uio_read = m->uio_count;
+	m->alarm = 0;
 	pid = fork();
 
 	if (!pid) {
@@ -523,8 +541,6 @@ int main(int argc, char **argv)
 	m->uio_count = 5;
 	m->linux_count = 5;
 	m->armed = !fault("masked", NULL);
-	m->epoch = 1;
-	m->mac = 0xd;
 	box_reset();
 	/* What was posted since the load: the ring is full, and more is held back */
 	for (int i = 0; i < (fault("quiet", NULL) ? 0 : 40); i++)

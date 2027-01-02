@@ -21,7 +21,8 @@ CSR, MBX, CHI, END = 0, 4096, 8192, 4096 + 0x10000
 MAPS = (('csr', 0x90000000, 0x10000), ('mbx', 0x90100000, 0x8000), ('chi', 0x90120000, 0x1000))
 VALUES = {CHI: 0x43480200, CHI + 4: 0x00006411, CHI + 0x10: 0, CHI + 0x14: 0, CSR: 0x4d494c4e,
           CSR + 4: 0x00030060, CSR + 0x720: 1, CSR + 0x110: 0xd, MBX + 0x10: 123456}
-# Moves NOW_MS at a rate, and after a second writes a value somewhere
+# Moves NOW_MS at a rate. After a second it writes a value somewhere; with a
+# length in seconds it puts the old value back after that time
 MOVER = r'''
 #include <fcntl.h>
 #include <stdint.h>
@@ -34,17 +35,18 @@ int main(int argc, char **argv)
 	int file = open(argv[1], O_RDWR);
 	double rate = atof(argv[2]), passed;
 	unsigned long at = strtoul(argv[3], 0, 0), value = strtoul(argv[4], 0, 0);
+	double from = atof(argv[5]), length = atof(argv[6]);
 	volatile uint8_t *map = mmap(0, 8192 + 4096, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
 	volatile uint32_t *now_ms = (void *)(map + 4096 + 0x10);
-	uint32_t first = *now_ms;
+	uint32_t first = *now_ms, old = *(volatile uint32_t *)(map + at);
 	struct timespec begin, now;
-	if (argc != 5 || map == MAP_FAILED) return 1;
+	if (argc != 7 || map == MAP_FAILED) return 1;
 	clock_gettime(CLOCK_MONOTONIC_RAW, &begin);
 	for (;;) {
 		clock_gettime(CLOCK_MONOTONIC_RAW, &now);
 		passed = (now.tv_sec - begin.tv_sec) + (now.tv_nsec - begin.tv_nsec) * 1e-9;
 		if (rate) *now_ms = first + (uint32_t)(int64_t)(passed * 1000 * rate);
-		if (at && passed > 1) *(volatile uint32_t *)(map + at) = value;
+		if (at && passed > from) *(volatile uint32_t *)(map + at) = length && passed > from + length ? old : value;
 		usleep(100);
 	}
 }
@@ -76,7 +78,7 @@ def lay_out(root, values=None, files=None, size=END):
             write(os.path.join(root, name), data)
 
 
-CASES = (  # name, exit code, text in the last line, what is planted, NOW_MS's rate, (where, value) after a second
+CASES = (  # name, exit code, text in the last line, what is planted, NOW_MS's rate, (where, value) after a second, or (where, value, from, length)
     ('all right', 0, 'GOOD: 3 s', {}, 1, None),
     ('no window', 2, 'NO WINDOW: ', {'files': {'name': None}}, 1, None),
     ('another UIO device', 1, "uio0 is 'timer'", {'files': {'name': 'timer\n'}}, 1, None),
@@ -100,6 +102,8 @@ CASES = (  # name, exit code, text in the last line, what is planted, NOW_MS's r
     ('NOW_MS 1 % fast', 1, 'differ by more than 0.1 %', {}, 1.01, None),
     ('RST_EPOCH moves', 1, 'RST_EPOCH changed, 0x00000001 to 0x00000002', {}, 1, (CSR + 0x720, 2)),
     ('VERSION moves', 1, 'VERSION changed', {}, 1, (CSR + 4, 0x00030061)),
+    ('VERSION moves for 0.3 s in the reads in turn', 1, 'VERSION changed', {}, 1, (CSR + 4, 0x00030061, 2, 0.3)),
+    ('an interrupt comes', 1, 'an interrupt came, but every mask', {}, 1, 'interrupt'),
 )
 
 
@@ -107,20 +111,26 @@ def run(program, mover, case):
     name, code, text, planted, rate, later = case
     with tempfile.TemporaryDirectory(prefix='milan-window-') as root:
         lay_out(root, **planted)
-        where, value = later or (0, 0)
+        interrupt = later == 'interrupt'
+        where, value, begin, length = (0, 0, 1, 0) if interrupt or not later else (*later, 1, 0)[:4]
+        options = ['-t', '1', '-n', '200000000'] if length else ['-t', '3', '-n', '300000']
         moving = None
         if 'size' not in planted:
-            moving = subprocess.Popen([mover, os.path.join(root, 'dev/uio0'), str(rate), str(where), str(value)])
+            moving = subprocess.Popen([mover, os.path.join(root, 'dev/uio0'), str(rate), str(where), str(value), str(begin), str(length)])
         try:
             time.sleep(0.05)
-            done = subprocess.run([program, '-r', root, '-t', '3', '-n', '300000'], capture_output=True, text=True, timeout=30)
+            running = subprocess.Popen([program, '-r', root, *options], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if interrupt:
+                time.sleep(1)
+                write(os.path.join(root, 'sys/class/uio/uio0/event'), '1\n')
+            stdout, stderr = running.communicate(timeout=30)
         finally:
             if moving:
                 moving.terminate()
                 moving.wait()
         uses = open(os.path.join(root, 'dev/uio0'), 'rb').read()
-    lines = done.stdout.splitlines() or ['']
-    good = done.returncode == code and text in lines[-1] and not done.stderr
+    lines = stdout.splitlines() or ['']
+    good = running.returncode == code and text in lines[-1] and not stderr
     # Everything but the clock and the planted value is as it was: nothing was written
     registers = bytearray(uses)
     for at in (MBX + 0x10, where):
