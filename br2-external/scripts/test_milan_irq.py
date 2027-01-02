@@ -17,9 +17,11 @@ It does not show the ARM, Linux's interrupt code, or what a hang looks like.
 import concurrent.futures
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -110,11 +112,19 @@ def build(work, name, source, model):
     return program
 
 
+folders = threading.local()  # one for each thread: the program only reads there, the model writes its two files anew
+
+
+def folder():
+    if not hasattr(folders, 'root'):
+        folders.root = tempfile.TemporaryDirectory(prefix='milan-irq-')
+        lay_out(folders.root.name)
+        os.makedirs(os.path.join(folders.root.name, 'proc'))
+    return folders.root.name
+
+
 def run(program, faults, arguments):
-    with tempfile.TemporaryDirectory(prefix='milan-irq-') as root:
-        lay_out(root)
-        os.makedirs(os.path.join(root, 'proc'))
-        done = subprocess.run([program, root, faults, *arguments.split()], capture_output=True, text=True, timeout=30)
+    done = subprocess.run([program, folder(), faults, *arguments.split()], capture_output=True, text=True, timeout=30)
     lines = done.stdout.splitlines()
     return lines, [line for line in lines if line.startswith('MODEL')], [line for line in lines if not line.startswith('MODEL')]
 
@@ -165,21 +175,27 @@ def stops(program, results, pool):
     lines, model, _ = run(program, 'trace', '-n 2')
     print('\n'.join(f'      {line}' for line in lines))
     stores = int(re.search(r'stores (\d+)', model[0])[1])
-    loads, calls = 2000, 40  # more than there are: the rest must end GOOD
-    places = [(f'signal={number} at-store={at}', number) for number in (1, 2, 7, 13, 14, 15) for at in range(1, stores + 1)]
-    places += [(f'signal=15 at-load={at}', 15) for at in range(1, loads)]
-    places += [(f'signal=15 at-call={at}', 15) for at in range(1, calls)]
+    loads, calls = map(int, re.search(r'loads (\d+), calls (\d+)', model[1]).groups())
+    unheard = {17, 18, 23, 28}  # the kernel does nothing for these: child, continue, urgent, window size
+    held = set(range(32, signal.SIGRTMIN))  # the C library's own
+    numbers = [number for number in range(1, signal.SIGRTMAX + 1) if number not in {9, 19}]
+    lasts = list(pool.map(lambda number: run(program, f'signal={number} at-store=6', '-n 2')[1:], numbers))
+    wrong = [(number, said[-1], model[0]) for number, (model, said) in zip(numbers, lasts)
+             if CLEAN not in model[0] or not said[-1].startswith('GOOD: ' if number in unheard | held else f'STOP: signal {number:02}, way back done')]
+    check('every signal from 1 to SIGRTMAX but KILL and STOP, with the tick on', not wrong and len(numbers) == 62,
+          f'{len(numbers)} signals, {len(unheard | held)} of them do not end the program, wrong: {wrong[:3]}', results)
+    places = [(f'signal={number} at-store={at}', number) for number in numbers if number not in unheard | held for at in range(1, stores + 1)]
+    places += [(f'signal=15 at-load={at}', 15) for at in range(1, loads + 1)]
+    places += [(f'signal=15 at-call={at}', 15) for at in range(1, calls + 1)]
     wrong, hits, untouched = [], 0, 0
     for (faults, number), (lines, model, said) in zip(places, pool.map(lambda place: run(program, place[0], '-n 2'), places)):
-        if 'code 0,' in model[0] and said[-1].startswith('GOOD') and 'at-store' not in faults:
-            continue
         hits += 1
         none = f'STOP: signal {number:02}, nothing was written' == said[-1] and 'stores 0,' in model[0]
         untouched += none
         state = 'wrong 0, reload 0, sources off' if none else CLEAN
         if not (none or said[-1] == f'STOP: signal {number:02}, way back done') or state not in model[0]:
             wrong.append((faults, said[-1], model[0]))
-    check('a signal at every store, load and call', not wrong and hits > stores * 6 + 100,
+    check('a signal at every store, load and call', not wrong and hits == stores * 56 + loads + calls and loads > 300 and calls > 5,
           f'{hits} places, {untouched} of them before the first write, wrong: {wrong[:3]}', results)
 
     places = [f'signal=9 at-store={at}' for at in range(1, stores + 1)]

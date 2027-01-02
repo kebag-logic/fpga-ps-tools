@@ -238,7 +238,7 @@ static void hit(const char *where, int number)
 
 	fault("signal", &signal);
 	if (fault(where, &value) && value == number)
-		raise(signal);
+		kill(getpid(), signal);	/* raise() refuses the C library's own */
 }
 
 /* Where the program's pointer points to: the "window" is a folder's file */
@@ -431,6 +431,7 @@ static void model_files(const char *root)
 		fclose(file);
 	}
 	snprintf(path, sizeof(path), "%s/proc/interrupts", root);
+	unlink(path);
 	if (!fault("no-line", NULL) && (file = fopen(path, "w"))) {
 		fprintf(file, "           CPU0       CPU1\n 29:       1000       2000 GIC-0  29 Level     twd\n"
 			" 38: %10u %10u GIC-0  61 Level     milan-chi@90000000\n", m->linux_count, 7);
@@ -537,6 +538,8 @@ int main(int argc, char **argv)
 #endif
 	code = child(n, args);
 	judge("end", code);
+	if (fault("trace", NULL))
+		printf("MODEL loads %d, calls %d\n", m->loads, m->calls);
 	if (fault("trace", NULL))
 		for (int i = 0; i < m->stores && i < STORES; i++)
 			printf("MODEL store %d: %s+0x%03x = 0x%x\n", i + 1, m->store[i].map == M_MBX ? "mbx" : "chi",

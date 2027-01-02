@@ -26,6 +26,7 @@
 #include "window.h"
 #include <poll.h>
 #include <sys/file.h>
+#include <sys/syscall.h>
 
 /* The test puts its model of the fabric in place of these two */
 #ifndef LOAD
@@ -199,14 +200,22 @@ static void signalled(int number)
 	_exit(1);
 }
 
+/* Every signal that would end the program. The C library keeps the first
+ * real-time ones for itself and lets nobody catch them: those are held off. */
 static void catch_signals(void)
 {
 	struct sigaction action = { .sa_handler = signalled };
+	uint64_t kept = 0;	/* the kernel's own form of a set: bit 0 is signal 1 */
 
 	sigfillset(&action.sa_mask);
-	for (int i = 1; i < 32; i++)
-		if (i != SIGKILL && i != SIGSTOP && i != SIGCHLD && i != SIGCONT && i != SIGURG && i != SIGWINCH)
-			sigaction(i, &action, NULL);
+	for (int i = 1; i <= SIGRTMAX; i++) {
+		if (i == SIGKILL || i == SIGSTOP || i == SIGCHLD || i == SIGCONT || i == SIGURG || i == SIGWINCH)
+			continue;
+		if (sigaction(i, &action, NULL))
+			kept |= UINT64_C(1) << (i - 1);
+	}
+	if (syscall(SYS_rt_sigprocmask, SIG_BLOCK, &kept, NULL, sizeof(kept)))
+		stop("signals cannot be held off: %s", strerror(errno));
 }
 
 /* A write of the sequence: said before, done, read back */
