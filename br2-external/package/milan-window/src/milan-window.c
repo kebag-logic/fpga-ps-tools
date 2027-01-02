@@ -4,10 +4,9 @@
  * it is right. It only reads: the device file is opened and mapped read only,
  * and the interrupt is never switched on by it. See README-FABRIC.md.
  *
- * usage: milan-window [-t seconds] [-n reads] [-r folder]
+ * usage: milan-window [-t seconds] [-n reads]
  *   -t  how long NOW_MS is compared with the ARM's clock (60)
  *   -n  reads in turn after that (1000000)
- *   -r  tests only: look for /sys and /dev in this folder
  *
  * Exit code: 0 GOOD; 1 STOP, something is not right; 2 NO WINDOW, nothing was
  * read; 3 no output possible; 64 wrong options. Without one of these words as the last line there is no verdict.
@@ -187,15 +186,17 @@ int main(int argc, char **argv)
 	unsigned long time = 60, turns = 1000000, events;
 	int option;
 
-	while ((option = getopt(argc, argv, "t:n:r:")) != -1) {
+	while ((option = getopt(argc, argv, "t:n:" TEST_OPTION)) != -1) {
 		if (option == 't')
 			time = count(optarg);
 		else if (option == 'n')
 			turns = count(optarg);
+#ifdef TEST_FOLDER
 		else if (option == 'r')
 			root = optarg;
+#endif
 		else
-			end(WRONG_USE, "STOP", "usage: milan-window [-t seconds] [-n reads] [-r folder]");
+			end(WRONG_USE, "STOP", "usage: milan-window [-t seconds] [-n reads]");
 	}
 	signal(SIGBUS, bus_error);
 	check_maps();

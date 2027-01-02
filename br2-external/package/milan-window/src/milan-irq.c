@@ -2,7 +2,7 @@
 /*
  * milan-irq: take interrupts from the fabric in Linux, through /dev/uio0.
  *
- * usage: milan-irq [-r folder] (-n interrupts | -c)
+ * usage: milan-irq (-n interrupts | -c)
  *
  * The source is the mailbox's tick: while it is on, the fabric puts a TICK
  * record into the event ring every 10 ms and raises interrupt 61. It stays
@@ -21,8 +21,6 @@
  * output possible, 64 wrong options).
  * As with milan-window, no last line at all means that the ARM hangs. With
  * -n of 10 or less every write is on the wire before it is done.
- *
- * -r finds sysfs, /proc and /dev below another folder, for the tests.
  */
 #include "window.h"
 #include <poll.h>
@@ -543,20 +541,22 @@ static void run(unsigned int wanted_ticks)
 			stop("%s changed, 0x%08x to 0x%08x", watched[i].name, before[i], after[i]);
 }
 
-#define USAGE "usage: milan-irq [-r folder] (-n 1..100 | -c)"
+#define USAGE "usage: milan-irq (-n 1..100 | -c)"
 
 int main(int argc, char **argv)
 {
 	unsigned long wanted_ticks = 0;
 	int clean = 0, option;
 
-	while ((option = getopt(argc, argv, "r:n:c")) != -1) {
-		if (option == 'r')
-			root = optarg;
-		else if (option == 'n')
+	while ((option = getopt(argc, argv, "n:c" TEST_OPTION)) != -1) {
+		if (option == 'n')
 			wanted_ticks = count(optarg);
 		else if (option == 'c')
 			clean = 1;
+#ifdef TEST_FOLDER
+		else if (option == 'r')
+			root = optarg;
+#endif
 		else
 			end(WRONG_USE, "STOP", USAGE);
 	}

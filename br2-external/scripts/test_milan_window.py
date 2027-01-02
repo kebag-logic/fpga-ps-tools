@@ -134,12 +134,26 @@ def run(program, mover, case):
     return good
 
 
+def check_no_folder(source, work, arguments, check):
+    """The program as it is installed: no -r, so nobody gets around the check of the device."""
+    program = os.path.join(work, 'installed')
+    subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-o', program, source], check=True)
+    done = subprocess.run([program, '-r', work, *arguments.split()], capture_output=True, text=True, timeout=30)
+    last = (done.stdout.splitlines() or [''])[-1]
+    check('the installed program has no -r', done.returncode == 64 and last.startswith('STOP: usage: '), last)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='milan-window-') as work:
         program, mover = os.path.join(work, 'milan-window'), os.path.join(work, 'mover')
-        subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-o', program, SOURCE], check=True)
+        subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-DTEST_FOLDER', '-o', program, SOURCE], check=True)
         subprocess.run(['cc', '-O2', '-x', 'c', '-o', mover, '-'], input=MOVER, text=True, check=True)
         results = [run(program, mover, case) for case in CASES]
+
+        def check(name, good, text):
+            results.append(good)
+            print(f'{"PASS" if good else "FAIL"}  {name}: {text}', flush=True)
+        check_no_folder(SOURCE, work, '-t 1', check)
     print(f'{sum(results)} of {len(results)} right')
     return 0 if all(results) else 1
 

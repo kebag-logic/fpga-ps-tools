@@ -33,7 +33,16 @@ static const struct {
 	[CHI] = { "chi", 0x90120000, 0x1000 },
 };
 
+/* Only the tests are built with TEST_FOLDER and can look for /sys, /proc and
+ * /dev in another folder. In the installed programs that would be a way around
+ * the check that /dev/uio0 is the right device. */
+#ifdef TEST_FOLDER
 static const char *root = "";
+#define TEST_OPTION "r:"
+#else
+static const char *const root = "";
+#define TEST_OPTION ""
+#endif
 
 /* Exit codes. Each has one meaning, in both programs. */
 enum { ALL_GOOD = 0, STOPPED = 1, NO_WINDOW = 2, NO_OUTPUT = 3, WRONG_USE = 64 };

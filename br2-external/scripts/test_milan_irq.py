@@ -25,7 +25,7 @@ import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_milan_window import lay_out  # noqa: E402
+from test_milan_window import check_no_folder, lay_out  # noqa: E402
 
 SOURCE = os.path.join(HERE, '../package/milan-window/src/milan-irq.c')
 CLEAN = 'wrong 0, reload 0, sources off, line low, ring empty'
@@ -107,7 +107,7 @@ TIME_FIRST = '''	now = look(MBX, NOW_MS);
 def build(work, name, source, model):
     program = os.path.join(work, name)
     extra = ['-DMBX_MODEL', *(f'-I{folder}' for folder in model)] if model else []
-    subprocess.run(['cc', '-O2', '-g', '-Wall', '-Wextra', '-Werror', *extra, f'-I{os.path.dirname(SOURCE)}',
+    subprocess.run(['cc', '-O2', '-g', '-Wall', '-Wextra', '-Werror', '-DTEST_FOLDER', *extra, f'-I{os.path.dirname(SOURCE)}',
                     f'-DPROGRAM="{source}"', '-o', program, os.path.join(HERE, 'milan_irq_model.c')], check=True)
     return program
 
@@ -152,6 +152,8 @@ def refusals(program, results):
             _, model, said = run(program, 'trace', '-n 2', root)
         check(f'record of the load: {name}', 'code 1, stores 0,' in model[0] and 'loads 0,' in model[1]
               and ('file was empty' if planted == bytes(4) else 'no record of a loaded fabric') in said[-1], said[-1], results)
+    with tempfile.TemporaryDirectory(prefix='milan-irq-') as work:
+        check_no_folder(SOURCE, work, '-n 2', lambda *result: check(*result, results))
     for arguments in ('-n 5x', '-n 0', '-n -1', '-n 101', '-n 2 -c', '-n 2 more', '-x', ''):
         _, model, said = run(program, 'trace', arguments)
         check(f'options "{arguments}"', 'code 64, stores 0,' in model[0] and 'loads 0,' in model[1] and said[-1].startswith('STOP: '), said[-1], results)
