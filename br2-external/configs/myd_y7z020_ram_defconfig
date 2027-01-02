@@ -27,6 +27,9 @@ BR2_PACKAGE_ETHTOOL=y
 # Reads the fabric's register window
 BR2_PACKAGE_MILAN_WINDOW=y
 
+# The bus layer of the control firmware on that window
+BR2_PACKAGE_MILAN_BUS=y
+
 # U-Boot: the card's fragment, then what the RAM target takes away
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_FPGA_PS_TOOLS_PATH)/patches"
 BR2_TARGET_UBOOT=y

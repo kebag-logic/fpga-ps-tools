@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: 2027 Kebag Logic
+// SPDX-License-Identifier: CERN-OHL-W-2.0
+// milan-bus.c: the control loop as a Linux program, without a protocol yet.
+//
+// It attaches to the fabric and runs the layer's own loop, which counts the
+// mailbox's centiseconds. The control firmware takes the place of that counter
+// when its saved state has a back end, too.
+
+#include <errno.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bus.h"
+#include "ctrl_loop.h"
+#include "fresh.h"
+#include "mbx.h"
+#include "mbx_hal.h"
+#include "priorities.h"
+#include "realtime.h"
+#include "report.h"
+#include "uio.h"
+
+static const char USAGE[] =
+	"usage: milan-bus (--image IDENTITY | --image-without-identity) [--seconds N]\n"
+	"  --image IDENTITY            run only on the image whose CHI_BUILD is these 16 hex digits\n"
+	"  --image-without-identity    run on an image whose CHI_BUILD is 0\n"
+	"  --seconds N                 end after N seconds; otherwise at a signal\n"
+	"exit code: 0 GOOD, 1 STOP, 2 NO WINDOW, 64 wrong options\n";
+
+struct options {
+	struct image_identity image;
+	uint32_t seconds;	// 0: no end
+};
+
+static volatile sig_atomic_t told_to_end;
+static uint32_t centiseconds;
+
+static void on_signal(int number)
+{
+	(void)number;
+	told_to_end = 1;
+}
+
+// Every signal that would end the program lets it give the fabric back first.
+// Not the faults: the program cannot go on behind them. Nor the two numbers
+// that the C library keeps for itself. After those, as after SIGKILL, the next
+// start finds the mailbox in use and clears it.
+static void catch_signals(void)
+{
+	static const int others[] = {
+		SIGKILL, SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT, SIGCHLD, SIGURG, SIGWINCH,
+		SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS,
+	};
+	const struct sigaction end = { .sa_handler = on_signal };
+
+	for (int number = 1; number <= SIGRTMAX; number++) {
+		bool other = false;
+
+		for (unsigned i = 0; i < sizeof(others) / sizeof(others[0]); i++)
+			other |= number == others[i];
+		if (!other)
+			sigaction(number, &end, NULL);
+	}
+}
+
+static void on_centisecond(void)
+{
+	centiseconds++;
+}
+
+static bool parse_image(const char *text, struct image_identity *image)
+{
+	char *end;
+
+	if (strlen(text) != 16 || strspn(text, "0123456789abcdefABCDEF") != 16)
+		return false;
+	image->value = strtoull(text, &end, 16);
+	return image->value != 0;
+}
+
+static bool parse_seconds(const char *text, uint32_t *seconds)
+{
+	char *end;
+	unsigned long value;
+
+	errno = 0;
+	value = strtoul(text, &end, 10);
+	*seconds = (uint32_t)value;
+	return !errno && *text >= '0' && *text <= '9' && !*end && value >= 1 && value <= 1000000;
+}
+
+static bool parse(int count, char **text, struct options *options)
+{
+	*options = (struct options){ 0 };
+	for (int i = 1; i < count; i++) {
+		const char *value = i + 1 < count ? text[i + 1] : "";
+
+		if (!strcmp(text[i], "--image-without-identity"))
+			options->image.none = true;
+		else if (!strcmp(text[i], "--image") && parse_image(value, &options->image))
+			i++;
+		else if (!strcmp(text[i], "--seconds") && parse_seconds(value, &options->seconds))
+			i++;
+		else
+			return false;
+	}
+	return options->image.none != (options->image.value != 0);
+}
+
+// From the checks to an open mailbox: at the start and after each reset of the datapath.
+static void start(const struct port *port, const struct options *options, struct ctrl_loop *loop)
+{
+	static const uint64_t no_mac[MBX_N_IF];	// no channel is open, so no frame is compared with it
+	const char *why = bus_attach(port, &options->image);
+
+	if (why)
+		stop("%s", why);
+	ctrl_loop_init(loop);
+	if (!fresh_mailbox())
+		stop("the mailbox has another contract: ID 0x%08" PRIx32 ", CAPS 0x%08" PRIx32,
+		     mbx_hal_read32(MBX_REG_ID), mbx_hal_read32(MBX_REG_CAPS));
+	if (!ctrl_loop_add_tick(loop, on_centisecond) || !ctrl_loop_open(loop, 0, no_mac))
+		stop("the control loop does not open");
+}
+
+int main(int count, char **text)
+{
+	static struct ctrl_loop loop;
+	const struct port *port;
+	struct options options;
+	const char *why;
+
+	if (!parse(count, text, &options)) {
+		fputs(USAGE, stderr);
+		return 64;
+	}
+	catch_signals();
+	why = uio_open(&port);
+	if (why == UIO_NO_WINDOW) {
+		report("NO WINDOW: %s", why);
+		return 2;
+	}
+	if (!why)
+		why = realtime_start(PRIORITY_CONTROL_LOOP);
+	if (why)
+		stop("%s", why);
+	start(port, &options, &loop);
+	report("the loop runs, longest wait %u ms", BUS_WAIT_MOST_MS);
+
+	const uint32_t began = mbx_now_ms();
+	uint32_t ran = 0;
+	for (;;) {
+		if (bus_pass() == BUS_ATTACH_AGAIN) {
+			report("RST_EPOCH has moved: the datapath was reset, attaching again");
+			start(port, &options, &loop);
+			continue;
+		}
+		ran = mbx_now_ms() - began;
+		if (told_to_end || (options.seconds && ran >= 1000 * options.seconds))
+			break;
+		ctrl_loop_step(&loop);
+	}
+
+	fresh_mailbox();
+	bus_detach();
+	const struct bus_counts counts = bus_counts();
+	report("GOOD: %" PRIu32 " centiseconds in %" PRIu32 " ms, %" PRIu32 " passes, %" PRIu32
+	       " interrupts, %" PRIu32 " time-outs", centiseconds, ran, counts.passes,
+	       counts.interrupts, counts.timeouts);
+	return 0;
+}

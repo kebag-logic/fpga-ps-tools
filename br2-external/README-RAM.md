@@ -134,6 +134,9 @@ says whether they are right. `milan-irq` takes the first interrupts from it.
 [README-FABRIC.md](README-FABRIC.md) says how to use them, and what Linux must
 leave alone.
 
+`milan-bus` runs the control firmware's own loop on that window, without a
+protocol yet: [README-BUS.md](README-BUS.md), with its tests.
+
 ## Test
 
 ```

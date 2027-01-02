@@ -1,0 +1,7 @@
+config BR2_PACKAGE_MILAN_BUS
+	bool "milan-bus"
+	help
+	  The control firmware's bus layer (milan-fpga) on Linux: the
+	  fabric's mailbox and registers through /dev/uio0, and a
+	  program that runs the layer's own loop on them, without a
+	  protocol yet. See README-BUS.md.
