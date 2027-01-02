@@ -444,7 +444,7 @@ static void model_files(const char *root)
 #endif
 	snprintf(path, sizeof(path), "%s/sys/class/uio/uio0/event", root);
 	if ((file = fopen(path, "w"))) {
-		fprintf(file, "%u\n", m->uio_count);
+		fprintf(file, "%u\n", m->uio_count + (m->stores && fault("event-more", NULL)));
 		fclose(file);
 	}
 	snprintf(path, sizeof(path), "%s/proc/interrupts", root);

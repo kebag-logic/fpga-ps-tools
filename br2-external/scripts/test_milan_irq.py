@@ -74,6 +74,7 @@ CASES = (  # name, faults, arguments, exit code, text in the last line, [what th
     ('interrupt with an empty ring', 'ghost=5 quiet', '-n 2', 1, 'with an empty ring'),
     ('Linux counts two at once', 'double=6', '-n 2', 1, 'Linux counts 2 interrupts, the program 1'),
     ('/proc/interrupts counts more', 'lost-count=7', '-n 2', 1, 'the counts of interrupts differ'),
+    ('/dev/uio0 counts one more, seen only at the end', 'event-more', '-n 2', 1, 'the counts of interrupts differ'),
     ('LINK record in the run', 'posts-w6=2', '-n 2', 1, 'record of type 2 (LINK) in the run'),
     ('GM record in the run', 'posts-w6=3', '-n 2', 1, 'record of type 3 (GM) in the run'),
     ('AS_PATH record in the run', 'posts-w6=7', '-n 2', 1, 'record of type 7 (AS_PATH_CHANGED) in the run'),
@@ -147,12 +148,21 @@ def check(name, good, text, results):
     print(f'{"PASS" if good else "FAIL"}  {name}: {text}', flush=True)
 
 
+def way_back_told(model, said):
+    """The line of the way back: once, right before the last line, and true. None without a write; after a signal the last line says it."""
+    told = [at for at, line in enumerate(said) if line.startswith('way back: ')]
+    if ' stores 0,' in model or said[-1].startswith('STOP: signal '):
+        return not told
+    state = 'sources off, line low' if 'sources off, line low' in model else 'NOT RIGHT'
+    return told == [len(said) - 2] and bool(re.fullmatch(rf'way back: {state}, \d+ records were left in the ring', said[-2]))
+
+
 def one_case(program, case):
     name, faults, arguments, code, text, *more = case
     lines, model, said = run(program, faults, arguments)
     state = next((what for what in more if isinstance(what, str)), CLEAN)
     last = said[-1] if said else ''
-    good = text in last and model and f'code {code},' in model[0] and state in model[0] and 'wrong 0, reload 0' in model[0]
+    good = text in last and model and f'code {code},' in model[0] and state in model[0] and 'wrong 0, reload 0' in model[0] and way_back_told(model[0], said)
     return name, good, last if good else '\n'.join(lines), lines
 
 
