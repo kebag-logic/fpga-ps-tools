@@ -154,6 +154,8 @@ def main():
             check("the package's program accepts the device and stops at the first word",
                   re.search(r'^the loaded fabric file: crc32 [0-9a-f]{8}, \d+ bytes\n.*\nread CSR ID\n  0x00000000\n'
                             r'STOP: CSR ID is 0x00000000, not 0x4d494c4e$', told), told)
+            board.run('/tmp/milan-bus --image-without-identity & sleep 2; grep State /proc/$!/status > /tmp/state; kill -9 $!; wait $!')
+            check('with & on the console it is not stopped by its own log', board.run('cat /tmp/state') == '', board.text)
             scenarios(board, check)
             faults = board.run("dmesg | grep -E 'Oops|BUG|WARNING|panic:|nobody cared|[Cc]all trace|Unable to handle|Internal error'; true")
             check('no kernel fault', faults == '', faults)

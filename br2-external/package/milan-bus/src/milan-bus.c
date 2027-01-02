@@ -80,6 +80,8 @@ static void catch_signals(void)
 		if (!other)
 			sigaction(number, &end, NULL);
 	}
+	// Started with & on the console: waiting for its output (report.c) would stop the program
+	signal(SIGTTOU, SIG_IGN);
 }
 
 static void on_centisecond(void)

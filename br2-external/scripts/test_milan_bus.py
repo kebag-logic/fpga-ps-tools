@@ -148,6 +148,8 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
     ('the loop is not set anew behind a reset', 'milan-bus.c', '	ctrl_loop_init(loop);',
      '	if (bus_counts().attaches == 1)\n		ctrl_loop_init(loop);', 'test_program', 'ProgramTest.AttachesAgainWhenTheDatapathWasReset'),
     ('a second program waits for the first', 'uio.c', 'LOCK_EX | LOCK_NB', 'LOCK_EX', 'test_uio', 'UioTest.AcceptsTheGoodTree'),
+    ('its own log stops it behind &', 'milan-bus.c', '	signal(SIGTTOU, SIG_IGN);\n', '', 'test_program',
+     'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
     ('a signal above 31 ends it without the way back', 'milan-bus.c', 'number <= SIGRTMAX', 'number < 32', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
     ('timers of 10 ms pass', 'realtime.c', 'step.tv_nsec > 1000000', '0', 'test_program', 'RealTimeTest.IsNotStartedWithout/Timers'),
