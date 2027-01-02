@@ -137,9 +137,13 @@ empties the rings before the loop opens. It leaves the publications and the face
 block alone: the datapath plays from them, and the streams go on.
 
 Every signal that can be caught and would end the program lets it give the
-fabric back first. Faults such as a bus error do not, nor signals 32 and 33,
-which the C library keeps for itself. They count as a kill. So does every `STOP`
-of a running program: it makes no further access, so the mailbox stays as it is.
+fabric back first, Ctrl-Z like Ctrl-C. Faults such as a bus error do not, nor
+signals 32 and 33, which the C library keeps for itself. They count as a kill. So
+does every `STOP` of a running program: it makes no further access, so the
+mailbox stays as it is.
+
+Ctrl-S on its console holds it at its next log line, asleep and with
+`CHI_HOST_ALIVE` standing still, until Ctrl-Q.
 
 ## Priorities on the ARM
 

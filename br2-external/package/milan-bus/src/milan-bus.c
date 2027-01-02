@@ -67,7 +67,7 @@ static void on_signal(int number)
 static void catch_signals(void)
 {
 	static const int others[] = {
-		SIGKILL, SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT, SIGCHLD, SIGURG, SIGWINCH,
+		SIGKILL, SIGSTOP, SIGTTIN, SIGTTOU, SIGCONT, SIGCHLD, SIGURG, SIGWINCH,
 		SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT, SIGSYS,
 	};
 	const struct sigaction end = { .sa_handler = on_signal };

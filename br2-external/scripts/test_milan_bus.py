@@ -150,6 +150,8 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
     ('a second program waits for the first', 'uio.c', 'LOCK_EX | LOCK_NB', 'LOCK_EX', 'test_uio', 'UioTest.AcceptsTheGoodTree'),
     ('its own log stops it behind &', 'milan-bus.c', '	signal(SIGTTOU, SIG_IGN);\n', '', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
+    ('Ctrl-Z stops it with the sources on', 'milan-bus.c', 'SIGSTOP, SIGTTIN,', 'SIGSTOP, SIGTSTP, SIGTTIN,', 'test_program',
+     'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
     ('the time begins behind the two log lines, the ticks before', 'milan-bus.c', 'BUS_WAIT_MOST_MS);\n\n	run(',
      'BUS_WAIT_MOST_MS);\n	const uint64_t late = port->clock_us();\n#define tick_on late\n	run(', 'test_program',
      'ProgramTest.TicksAndTimeAreOfTheSameSpanOnASlowConsole'),
