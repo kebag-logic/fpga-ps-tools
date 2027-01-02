@@ -4,7 +4,7 @@
 // qemu_program.c: milan-bus in QEMU, on Linux's own /dev/uio0 and interrupt
 // code. Only the loads and stores go to the model: QEMU has no fabric.
 //
-// usage: qemu_program run | kill-armed | kill-masked | late | spurious | never | second
+// usage: qemu_program run | kill-armed | kill-masked | late | spurious | never | rests | second
 //
 // "LINE 1" or "LINE 0" asks whoever holds QEMU to set interrupt 61, an Enter
 // says that it is done. "LATER" asks for it in half a second, without an Enter.
@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "fabric_model.h"
+#include "priorities.h"
 #include "uio.h"
 
 int milan_bus_main(int count, char **text);
@@ -190,6 +191,21 @@ static void one_wait(const char *name, unsigned most_ms)
 	printf("second: %s after %ld ms\n", ends[end], now_ms() - began);
 }
 
+// By the port's own clock and by this file's
+static void hundred_rests(void)
+{
+	const struct port *port;
+
+	if (__real_uio_open(&port))
+		abort();
+	const long began_ms = now_ms();
+	const uint64_t began = port->clock_us();
+	for (unsigned i = 0; i < 100; i++)
+		port->sleep_us(REST_US);
+	const unsigned took = (unsigned)(port->clock_us() - began);
+	printf("rests: 100 took %u us, %ld ms\n", took, now_ms() - began_ms);
+}
+
 static void second_program(void)
 {
 	const struct port *port;
@@ -219,6 +235,8 @@ int main(int count, char **text)
 		one_wait(what, 3000);
 	else if (!strcmp(what, "never"))
 		one_wait(what, 12);
+	else if (!strcmp(what, "rests"))
+		hundred_rests();
 	else if (!strcmp(what, "second"))
 		second_program();
 	else

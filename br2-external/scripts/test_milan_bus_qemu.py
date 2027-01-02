@@ -112,6 +112,11 @@ def scenarios(board, check):
           waited(text, 'second', 'time-out', 12, 60), text)
     text = run(board, 'never')
     check('without one the wait ends at its bound', waited(text, 'first', 'time-out', 12, 60), text)
+    text = run(board, 'rests')
+    took = re.search(r'\nrests: 100 took (\d+) us, (\d+) ms\n', text)
+    check("a rest of 0.5 ms is one, not a tick of Linux's (10 ms)", took and 50000 <= int(took[1]) < 300000 and
+          abs(int(took[1]) / 1000 - int(took[2])) < 20, text)
+    print(f'      {took[0].strip()}' if took else '')
     text = run(board, 'second')
     check('a second program is refused', re.search(r'\nfirst: open\n.*\nsecond: another program uses /dev/uio0\n', text), text)
 

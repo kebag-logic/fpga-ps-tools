@@ -173,7 +173,9 @@ the layer.
 
 Linux has a brake of its own (`sched_rt_runtime_us`). It is not the answer: it
 acts after 950 ms and then takes 50 ms at once, more than two service steps. The
-rests give the others 5.9 %, more than its 5 %, so it should never act.
+rests give the others 5.9 %, more than its 5 %, so it should never act. A sleep
+this short needs the kernel's high resolution timers (`CONFIG_HIGH_RES_TIMERS`);
+without them it lasts a tick of 10 ms or more, and the service step is lost.
 
 ## Where the sources come from
 
@@ -205,7 +207,7 @@ scripts/test_milan_bus_qemu.py -m MILAN-FPGA-CHECKOUT -c ARM-COMPILER -p MILAN-B
 | A record that is not taken and work without an end leave time to others; ten passes of 1.85 ms stay in 20 ms; a normal run never rests | the same |
 | ADP killed before every call to the fabric or to Linux in its start, in two cycles and in the cycle that sends, then started again: it announces itself at the right time, and publications and face block are bit for bit as before | the same |
 | Faults planted in the back end are caught, each by the case that names it | the same |
-| `uio.c` on Linux's real interrupt code: 100 ticks, late, spurious and missing wake, two kills, a second program, the real-time priority | on the ARM in QEMU, which has no fabric: loads and stores go to the model |
+| `uio.c` on Linux's real interrupt code: 100 ticks, late, spurious and missing wake, two kills, a second program, how long a rest takes, the real-time priority | on the ARM in QEMU, which has no fabric: loads and stores go to the model |
 
 Not shown:
 
