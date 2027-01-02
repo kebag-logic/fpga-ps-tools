@@ -330,7 +330,7 @@ TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
     EXPECT_EQ(nvm_store_status()->abandoned, 1u);
     bench::stop();
     EXPECT_EQ(testing::internal::GetCapturedStdout(),
-              std::string("saved state: /disk/state cannot be written: ") + GetParam().text + "\n");
+              std::string("saved state: /disk/state ") + GetParam().text + "\n");
     disk::hook = nullptr;
     disk::power_cut([](std::size_t, std::size_t) { return std::size_t{0}; });
     ASSERT_EQ(bench::start(), "");
@@ -345,10 +345,10 @@ TEST_P(TroubleTest, IsNamedAndCostsOnlyTheNewSave) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Rows, TroubleTest,
-                         testing::Values(Trouble{"Full", Op::Write, ENOSPC, "No space left on device"},
-                                         Trouble{"ReadOnly", Op::Write, EROFS, "Read-only file system"},
-                                         Trouble{"Broken", Op::Sync, EIO, "Input/output error"},
-                                         Trouble{"Unreadable", Op::Read, EIO, "Input/output error"}),
+                         testing::Values(Trouble{"Full", Op::Write, ENOSPC, "cannot be written: No space left on device"},
+                                         Trouble{"ReadOnly", Op::Write, EROFS, "cannot be written: Read-only file system"},
+                                         Trouble{"Broken", Op::Sync, EIO, "cannot be written: Input/output error"},
+                                         Trouble{"Unreadable", Op::Read, EIO, "cannot be read after its sync: Input/output error"}),
                          [](const auto& row) { return std::string(row.param.name); });
 
 class LyingDiskTest : public testing::Test {

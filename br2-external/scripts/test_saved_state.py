@@ -80,7 +80,7 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
     ('an error is forgotten once it was told', 'state_writer.c', 'return (enum writer_state)atomic_load(&writer.state);',
      'int seen = atomic_load(&writer.state);\n	if (seen == WRITER_FAILED)\n		atomic_store(&writer.state, WRITER_WENT_WELL);\n	return (enum writer_state)seen;',
      'test_saved_state', 'PortTest.AnErrorStaysUntilTheNextJob'),
-    ('each failed write has its line', 'state_writer.c', 'reason && reason != writer.last_reason', 'reason', 'test_saved_state',
+    ('each failed write has its line', 'state_writer.c', 'now.reason && (now.reason != writer.last.reason || now.in_look != writer.last.in_look)', 'now.reason', 'test_saved_state',
      'Rows/TroubleTest.IsNamedAndCostsOnlyTheNewSave/Full'),
     ('a page outside the journal is taken', 'saved_state.c', '!in_journal(address, bytes) || writer_state()', 'address < layout.journal || writer_state()', 'test_saved_state',
      'PortTest.RefusesWhatIsNotAPageOrNotInTheJournal'),
@@ -154,18 +154,20 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      '	if (!in_journal(block, layout.block_bytes))\n		return -1;', 'test_saved_state', 'PortTest.NothingIsTakenWhileAJobRuns'),
     ('program changes memory while a job runs', 'saved_state.c', '!in_journal(address, bytes) || writer_state() == WRITER_RUNS)', '!in_journal(address, bytes))',
      'test_saved_state', 'PortTest.NothingIsTakenWhileAJobRuns'),
-    ('a failed write is told only at the sync', 'state_writer.c', '	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes))\n		return errno;',
-     '	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes) && job->save.bytes)\n		return errno;',
+    ('a failed write is told only at the sync', 'state_writer.c', '	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes))\n		return (struct trouble){ .reason = errno };',
+     '	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes) && job->save.bytes)\n		return (struct trouble){ .reason = errno };',
      'test_saved_state', 'PortTest.OneFailedWriteIsToldAtItsPage'),
-    ('the disk is not asked after the sync', 'state_writer.c', '	return compare_with_disk(&job->save);', '	return compare_with_disk == NULL;', 'test_saved_state',
+    ('the disk is not asked after the sync', 'state_writer.c', '	const int reason = compare_with_disk(&job->save);', '	const int reason = compare_with_disk == NULL;', 'test_saved_state',
      'LyingDiskTest.ADiskThatLiesCostsOnlyTheNewSave'),
+    ('a look that fails is called a write', 'state_writer.c', '.in_look = reason && reason != DISK_DIFFERS', '.in_look = false', 'test_saved_state',
+     'Rows/TroubleTest.IsNamedAndCostsOnlyTheNewSave/Unreadable'),
     ('the disk is asked for the first page only', 'state_writer.c', 'place < save->place + save->bytes;', 'place <= save->place;', 'test_saved_state',
      'PortTest.TheDiskIsAskedForEachPageOfTheContainer'),
     ('a look that fails passes', 'state_writer.c', 'page, sizeof(page)))\n			return errno;', 'page, sizeof(page)))\n			return 0;', 'test_saved_state',
      'Rows/TroubleTest.IsNamedAndCostsOnlyTheNewSave/Unreadable'),
     ("the look asks Linux's memory", 'state_file.c', 'return read_all(file->reads, STATE', 'return read_all(bytes == 4096u ? file->writes : file->reads, STATE', 'test_saved_state',
      'LyingDiskTest.ADiskThatLiesCostsOnlyTheNewSave'),
-    ('the sync comes before the last page', 'state_writer.c', '	if (!state_file_write(&writer', '	if (job->save.bytes)\n		return state_file_sync(&writer.file) && state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes)\n			? 0 : errno;\n	if (!state_file_write(&writer',
+    ('the sync comes before the last page', 'state_writer.c', '	if (!state_file_write(&writer', '	if (job->save.bytes)\n		return (struct trouble){ .reason = state_file_sync(&writer.file) && state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes)\n			? 0 : errno };\n	if (!state_file_write(&writer',
      'test_state_cut', SLOTS + 'OldOrNewAtEachWriteAndSync/0'),
     ('the page size is not the store\'s', 'store_layout.h', '.page_bytes = NVM_FLASH_PAGE', '.page_bytes = 2 * NVM_FLASH_PAGE', 'test_saved_state',
      'PortTest.TheLayoutIsTheStores'),
@@ -261,9 +263,10 @@ def store(checkout, shape, out):
     command = [sys.executable, '-B', pc.TESTS / 'store_tests.py', checkout, out / f'store-{shape}', shape, pc.PACKAGE / 'src']
     done = subprocess.run(command, capture_output=True, text=True, errors='replace')
     log.write_text(done.stdout + done.stderr)
-    tally = pc.re.search(r'\nTALLY (\d+) tests as the checkout has them, (\d+) through the port\n$', done.stdout)
-    stock, ours = map(int, tally.groups()) if tally and not done.returncode else (0, 0)
-    return ours == stock > 0, f"the store's own files, {shape}: {ours} tests through the port, {stock} without it", log
+    tally = pc.re.search(r'\nTALLY (\d+) tests as the checkout has them, (\d+) through the port, (\d+) looks, (\d+) of them blind\n$', done.stdout)
+    stock, ours, looks, blind = map(int, tally.groups()) if tally and not done.returncode else (0, 0, 0, 0)
+    return ours == stock > 0 and blind < looks, f"the store's own files, {shape}: {ours} tests through the port, {stock} without it; " \
+        f'the worker looked at {looks} pages, {blind} of them blind', log
 
 
 def main():

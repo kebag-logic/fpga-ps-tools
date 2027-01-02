@@ -12,7 +12,7 @@ MILAN_BUS_TSN_VERSION = 5a07d9b7d87298f04b15aa28f0304ec88b0aef81
 MILAN_BUS_SITE = $(call github,kebag-logic,milan-fpga,$(MILAN_BUS_VERSION))
 MILAN_BUS_TSN_SOURCE = tsn-c-stack-$(MILAN_BUS_TSN_VERSION).tar.gz
 MILAN_BUS_EXTRA_DOWNLOADS = $(call github,kebag-logic,tsn-c-stack,$(MILAN_BUS_TSN_VERSION))/$(MILAN_BUS_TSN_SOURCE)
-MILAN_BUS_LICENSE = CERN-OHL-W-2.0, MIT (tsn-c-stack, sw/firmware/ctrl_nvm)
+MILAN_BUS_LICENSE = CERN-OHL-W-2.0, MIT (tsn-c-stack, sw/firmware/ctrl_nvm with its generated nvm_shape_gen.h)
 MILAN_BUS_LICENSE_FILES = LICENSE LICENSE-MIT third_party/tsn-c-stack/LICENSE
 
 # milan-fpga offers sw/firmware/ctrl_nvm under GPL-2.0 or MIT and has no MIT text

@@ -213,6 +213,8 @@ GPL-2.0 or MIT at the user's choice and taken under MIT. Included: `nvm_flash.h`
 `nvm_klj2.h`, `nvm_store.h`, `nvm_shape.h`, `nvm_layout3.h`, `nvm_state.h`. Linked
 once the program has the store: `nvm_klj2.c`, `nvm_store.c`. milan-fpga has no MIT text
 yet (its issue #1441), so the package brings `package/milan-bus/LICENSE-MIT`.
+`nvm_shape.h` also includes `nvm_shape_gen.h`, which milan-fpga's tools generate for the
+entity without a licence line; the package's licence list names it with the others.
 
 For a newer commit: change both numbers and the hashes, then run the tests. They
 refuse a checkout that is not that commit or has changes.

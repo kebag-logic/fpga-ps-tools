@@ -24,6 +24,11 @@
 // Beside errno's values: no error, and yet the disk holds something else
 #define DISK_DIFFERS (-1)
 
+struct trouble {
+	int reason;		// 0: none
+	bool in_look;		// it is the look at the disk that failed
+};
+
 static struct {
 	pthread_t thread;
 	sem_t work;
@@ -34,7 +39,7 @@ static struct {
 	atomic_int state;		// hands `job` over, both ways
 	struct writer_job job;
 	uint64_t given_us;
-	int last_reason;		// one line in the log for a row of the same error
+	struct trouble last;		// one line in the log for a row of the same error
 	atomic_uint syncs, failures, longest_sync_us;
 } writer;
 
@@ -62,25 +67,25 @@ static int compare_with_disk(const struct journal_part *save)
 	return 0;
 }
 
-// 0, or what went wrong.
-static int carry_out(const struct writer_job *job)
+static struct trouble carry_out(const struct writer_job *job)
 {
 	if (!state_file_write(&writer.file, job->write.place, writer.journal + job->write.place, job->write.bytes))
-		return errno;
+		return (struct trouble){ .reason = errno };
 	if (!job->save.bytes)
-		return 0;
+		return (struct trouble){ 0 };
 	if (!state_file_sync(&writer.file))
-		return errno;
-	return compare_with_disk(&job->save);
+		return (struct trouble){ .reason = errno };
+	const int reason = compare_with_disk(&job->save);
+	return (struct trouble){ reason, .in_look = reason && reason != DISK_DIFFERS };
 }
 
 static void do_job(void)
 {
 	const bool ends_a_save = writer.job.save.bytes != 0;
-	const int reason = carry_out(&writer.job);
+	const struct trouble now = carry_out(&writer.job);
 	const uint64_t took_us = clock_us() - writer.given_us;
 
-	if (reason)
+	if (now.reason)
 		atomic_fetch_add(&writer.failures, 1u);
 	else if (ends_a_save) {
 		atomic_fetch_add(&writer.syncs, 1u);
@@ -88,14 +93,15 @@ static void do_job(void)
 			atomic_store(&writer.longest_sync_us, took_us < UINT32_MAX ? (unsigned)took_us : UINT32_MAX);
 	}
 	// From here on the loop may give the next job: writer.job and given_us are its own again
-	atomic_store(&writer.state, reason ? WRITER_FAILED : WRITER_WENT_WELL);
+	atomic_store(&writer.state, now.reason ? WRITER_FAILED : WRITER_WENT_WELL);
 
 	// The console is slow; the store need not wait for it, either
-	if (reason && reason != writer.last_reason)
-		report_aside("saved state: %s cannot be written: %s", writer.path,
-			     reason == DISK_DIFFERS ? "the disk reports success and holds other bytes" : strerror(reason));
-	if (reason || ends_a_save)
-		writer.last_reason = reason;
+	if (now.reason && (now.reason != writer.last.reason || now.in_look != writer.last.in_look))
+		report_aside("saved state: %s %s: %s", writer.path,
+			     now.in_look ? "cannot be read after its sync" : "cannot be written",
+			     now.reason == DISK_DIFFERS ? "the disk reports success and holds other bytes" : strerror(now.reason));
+	if (now.reason || ends_a_save)
+		writer.last = now;
 	if (took_us > SAVED_STATE_LIMIT_MS * UINT64_C(1000))
 		report_aside("saved state: the disk held a write to %s for %" PRIu64 " ms, the store waits only %u ms", writer.path,
 			     took_us / 1000u, SAVED_STATE_LIMIT_MS);
@@ -141,7 +147,7 @@ const char *writer_start(const struct state_file *file, const uint8_t *journal, 
 	writer.file = *file;
 	writer.journal = journal;
 	writer.path = path;
-	writer.last_reason = 0;
+	writer.last = (struct trouble){ 0 };
 	atomic_store(&writer.stopping, false);
 	atomic_store(&writer.state, WRITER_WENT_WELL);
 	atomic_store(&writer.syncs, 0u);

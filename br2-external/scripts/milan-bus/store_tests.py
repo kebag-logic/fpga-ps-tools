@@ -9,7 +9,8 @@ Each binary of the shape that runs the store runs twice: as the checkout builds
 it, and with store_seam.c, which leads its media port through ours. The LiteSPI
 port and the codec alone are not run again: they know no media port.
 The last line, "TALLY ...", comes only if both runs passed, each binary in the
-same number, and the second one went through our port.
+same number, and the second one went through our port. It also counts the pages that
+the worker has read back, and those for which store_seam.c has blinded it.
 """
 import re
 import sys
@@ -49,6 +50,7 @@ def main(checkout, out, shape, port):
         return exe.with_name(f'{exe.name}_through_our_port')
 
     starts = {'port': 0, 'stock': 0}
+    looks = [0, 0]
 
     def run(name, exes):
         total = {}
@@ -58,7 +60,9 @@ def main(checkout, out, shape, port):
             if not good:
                 raise SystemExit(f'{shape}, {name}, {binary.name}: not passed')
             total[binary.name] = tally.scan(log)[0]
-            starts[name] += sum(map(int, re.findall(r'^through our port: (\d+) starts, [1-9]\d* jobs$', log, re.M)))
+            for begun, looked, blind in re.findall(r'^through our port: (\d+) starts, [1-9]\d* jobs, (\d+) looks, (\d+) of them blind$', log, re.M):
+                starts[name] += int(begun)
+                looks[:] = looks[0] + int(looked), looks[1] + int(blind)
         return total
 
     harness.link = link_both  # the same test objects in both
@@ -71,7 +75,8 @@ def main(checkout, out, shape, port):
         sys.exit(f'{shape}: {ours} tests through the port, {without} without it')
     if starts['stock'] or starts['port'] < sum(ours.values()) // 4:
         sys.exit(f'{shape}: the port was started {starts} times: the tests went another way')
-    print(f'\nTALLY {sum(without.values())} tests as the checkout has them, {sum(ours.values())} through the port')
+    print(f'\nTALLY {sum(without.values())} tests as the checkout has them, {sum(ours.values())} through the port, '
+          f'{looks[0]} looks, {looks[1]} of them blind')
 
 
 if __name__ == '__main__':

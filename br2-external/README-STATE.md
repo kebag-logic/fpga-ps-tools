@@ -6,12 +6,14 @@ calls, `nvm_flash.h`. On the ARM a file takes the chip's place. The store is
 unchanged; this is the port.
 
 **State of things:** the port is built for the ARM and tested on a PC. `milan-bus`
-does not open the file yet: the store needs the entity's generated shape and the
+does not open the file yet: the store needs the entity's generated shape (the numbers
+of its streams, names and the like, from which the size of a save follows) and the
 owners of the values, and both come with the first protocol.
 
 ## One save
 
-There are two slots, A and B. Say that A holds the last save.
+There are two slots, A and B. A save is one **container**: a head, all values and a
+CRC-32, written from a slot's start. Say that A holds the last save.
 
 ```
  control loop, priority 60                 worker, no priority           slot B in the file
@@ -63,7 +65,10 @@ The program makes it at its first start.
 | read-only, no permission, not a plain file | refused |
 | a file system that may read memory for the disk | refused. Tried: ext4 as Linux mounts it and xfs are taken; ext4 with `data=journal` and tmpfs are refused |
 | its name cannot be brought to the disk | refused, at each start: else a cut could still take the whole file |
-| full, read-only or broken later, or it holds other bytes than were written | that save fails, the old one stays. The store tries three times, then gives the change up until the next one |
+| full, read-only or broken later, or it cannot be read after the sync, or holds other bytes than were written | that save counts as failed. The store tries three times, then gives the change up until the next one. The old save stays; if only the sync or the read after it failed, the disk may hold the new one whole, too, and the next start takes that: old or new, never a mix |
+
+Where there is no file yet, the new one is made before the file system is asked. One
+that is refused then keeps that new, empty file.
 
 A refused file stops the program, with the reason. That is right for the bench. A
 product must decide whether it starts on its defaults instead and reports that.
@@ -89,6 +94,8 @@ change up by then, only the store knows: the program that has it must log that
 (`abandoned` in `nvm_store_status`).
 
 **The worker's own share,** the look at the disk included, measured with `scripts/milan-bus/measure_saved_state.c`:
+
+1x1 and 8x8 are two of milan-fpga's entities, with one and with eight streams each way.
 
 | Container | File system | Last page until the disk has shown the save: median, 99 % below, longest | All of a save: writes, sync and look |
 | --- | --- | --- | --- |
@@ -142,6 +149,9 @@ program that has the store will also link `nvm_klj2.c` and `nvm_store.c`. All ar
 GPL-2.0 or MIT at the user's choice, and taken under MIT. milan-fpga has no MIT text
 and these files no copyright line yet (its issue #1441); the package brings the text,
 `package/milan-bus/LICENSE-MIT`, with the holder of that repository's other files.
+`nvm_shape.h` also includes `nvm_shape_gen.h`, which milan-fpga's tools generate for the
+entity. They write no licence line into it; the package's licence list names it with
+the files it belongs to.
 
 ## Tests
 
@@ -151,17 +161,18 @@ scripts/test_saved_state.py -m MILAN-FPGA-CHECKOUT
 
 | Shown, on a PC | How |
 | --- | --- |
-| The store's own test files, unchanged, pass through this port in the same number as without it, for five shapes | the store's media model lies under the file, with its torn writes, hangs and refusals. Where a test damages a page for the store to find, the worker's own look is switched off |
+| The store's own test files, unchanged, pass through this port in the same number as without it, for five shapes | the store's media model lies under the file, with its torn writes, hangs and refusals. Where a test damages what was written, for the store to find, the worker's own look is off from that fault until the next power-on: in @N@ of the 652 tests, the last line of each run counts the looks |
 | Old or new at a cut before each write and each sync, from 0, 1 and 2 used slots, and the next save works | a model of the disk: each sector of 512 bytes that no sync has covered is old or new, alone, in rows and by chance |
 | The same when the program is killed there or inside a write of 64 KiB, started again and then cut in its next save; and after a sync that failed and wrote some sectors and others not | the model keeps Linux's memory and the disk apart |
-| One failed write among good ones, and a disk that writes something else and reports success: that save fails, and the old one stays | the same model |
-| The loop's ticks come each 10 ms and no pass reaches 20 ms while the disk holds a write or a sync for 3 and 29 s, or the worker's look for 3 s; the save counts only behind it. 40 s: given up, the time in the log, and the next change is saved | the layer's own loop, the store and this port, on the model's time |
-| Each case of the table above | the model; made, read again, no folder, no permission and not a plain file also on a PC's own file system |
+| One failed write among good ones, and a disk that writes something else and reports success: that save counts as failed, and the old one stays | the same model |
+| The loop's ticks come each 10 ms and no pass reaches 20 ms while the disk holds a write or a sync for 3 and 29 s, or the worker's look for 3 s; the save counts only behind it. 40 s: given up, the time in the log, and the next change is saved | the loop of milan-fpga's bus layer (`sw/firmware/ctrl`), the store and this port, on the model's time |
+| Each case of the table above | the model; made, read again, no permission, a folder or a pipe in the file's place also on a PC's own file system |
 | Faults planted in the package are caught, each by the case that names it | |
 
-The tests of read errors are the store's: this port has none, since it reads memory.
-There the test adds the model's error. The port for the SPI flash and the codec alone
-do not use this port and are not run again.
+The store's tests of read errors: the call `read` of this port has none, since it
+answers from memory, so there the test adds the model's error. The port's own reads of
+the disk, at the start and after each sync, have error cases of their own. The port for
+the SPI flash and the codec alone do not use this port and are not run again.
 
 Once by hand, in a virtual machine: on ext4, as Linux mounts it, a start reads the disk
 even when Linux's memory holds something else. With `data=journal` the same read gave
@@ -175,3 +186,12 @@ Not shown:
 - A card that damages blocks which it was not writing. No test on a PC shows that.
 - A file system that does not write in place, such as btrfs: there a full disk can
   stop a later save, too.
+
+Not checked by the code, or by no test:
+
+- A disk that asks for more than 4,096 bytes at a time in a direct read is refused at
+  the start, but no test has one.
+- The file is opened twice by its name, to write and to read past memory. That both are
+  the same file is not checked; nobody else changes it while the one program runs.
+- The file's folder must be readable for the program, not only searchable, or each start
+  is refused: it is opened for its sync.

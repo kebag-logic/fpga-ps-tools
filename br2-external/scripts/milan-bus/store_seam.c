@@ -16,7 +16,9 @@
 //
 // One thing our port can do and the model's cannot: the worker finds a page that
 // the medium has dropped or changed before the store reads it back. The tests want
-// the store to find it, so where they plant such a fault the worker's look is blind.
+// the store to find it. So from such a fault until the next power-on the worker's
+// look is blind: a dropped program, a flipped bit, a stuck erase. With any other
+// fault, a hang, a refusal, a cut or a fault of a read, it sees. The last line counts.
 
 #define _GNU_SOURCE
 
@@ -46,7 +48,9 @@ static const struct nvm_flash *ours;
 static char path[300];
 static uint8_t filed[WINDOW_BYTES];	// what the file holds
 static unsigned starts, jobs;		// for store_tests.py: the tests did come this way
+static unsigned looks, blind_looks;	// pages that the worker has read back
 static bool reads_may_lie;		// a test has asked for a fault of the medium at rest or in a read
+static bool look_is_blind;		// for one that changes what was written
 
 // The worker stands in its write until the model's device is no longer busy.
 static struct {
@@ -126,8 +130,12 @@ int __wrap_open(const char *name, int flags, ...)
 ssize_t __real_pread(int file, void *to, size_t bytes, off_t at);
 ssize_t __wrap_pread(int file, void *to, size_t bytes, off_t at)
 {
-	if (!ours || !reads_may_lie)
+	if (!ours)	// a start
 		return __real_pread(file, to, bytes, at);
+	looks++;
+	if (!look_is_blind)
+		return __real_pread(file, to, bytes, at);
+	blind_looks++;
 	const uint32_t address = NVM_JOURNAL_OFFSET + (uint32_t)(at - STATE_FILE_HEAD_BYTES);
 	if (ours->read(NULL, address, to, (uint32_t)bytes))
 		broken("the worker looks outside the journal");
@@ -299,7 +307,7 @@ void __real_nvm_fmodel_power_on(void);
 void __wrap_nvm_fmodel_power_on(void)
 {
 	end_program();
-	reads_may_lie = false;
+	reads_may_lie = look_is_blind = false;
 	__real_nvm_fmodel_power_on();
 }
 
@@ -307,6 +315,7 @@ void __real_nvm_fmodel_fault(enum nvm_fault fault, unsigned int count, unsigned 
 void __wrap_nvm_fmodel_fault(enum nvm_fault fault, unsigned int count, unsigned int skip)
 {
 	reads_may_lie |= fault != NVM_F_NONE;
+	look_is_blind |= fault == NVM_F_PROGRAM_DROP || fault == NVM_F_PROGRAM_FLIP || fault == NVM_F_ERASE_STUCK;
 	__real_nvm_fmodel_fault(fault, count, skip);
 }
 
@@ -314,6 +323,7 @@ void __real_nvm_fmodel_flip(uint32_t address, unsigned int bit);
 void __wrap_nvm_fmodel_flip(uint32_t address, unsigned int bit)
 {
 	reads_may_lie |= ours != NULL;
+	look_is_blind |= ours != NULL;
 	__real_nvm_fmodel_flip(address, bit);
 }
 
@@ -322,5 +332,5 @@ __attribute__((destructor)) static void clean_up(void)
 	end_program();
 	if (path[0])
 		unlink(path);
-	printf("through our port: %u starts, %u jobs\n", starts, jobs);
+	printf("through our port: %u starts, %u jobs, %u looks, %u of them blind\n", starts, jobs, looks, blind_looks);
 }
