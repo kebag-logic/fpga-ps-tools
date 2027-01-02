@@ -47,7 +47,7 @@ def wraps(names):
 
 
 BINARIES = {  # name: (the package's sources, the checkout's, link options, least number of tests)
-    'test_bus': (BACK_END, (*LAYER, MODEL), [], 39),
+    'test_bus': (BACK_END, (*LAYER, MODEL), [], 41),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
                      wraps('mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 14),
@@ -68,7 +68,7 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      'BusTest.AWakeThatNeverComesIsBounded'),
     ('the bound is shorter than the tick', 'bus.h', 'BUS_WAIT_MOST_MS 12u', 'BUS_WAIT_MOST_MS 9u', 'test_bus',
      'BusTest.EachTickIsServedWhenItComes'),
-    ('no look at the epoch after a wake', 'bus.c', 'sleep_until_interrupt();\n	look_at_epoch();', 'sleep_until_interrupt();', 'test_bus',
+    ('no look at the epoch after a wake', 'bus.c', 'passed = false;\n	look_at_epoch();', 'passed = false;', 'test_bus',
      'BusDeathTest.AMovedEpochInSleepIsTold'),
     ('no look at the epoch in a pass', 'bus.c', '{\n	look_at_epoch();\n	return', '{\n	return', 'test_bus',
      'BusTest.AMovedEpochBetweenBusyPassesIsTold'),
@@ -111,6 +111,9 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      'BusDeathTest.AMovedEpochInSleepIsTold'),
     ('a signal is not seen between resets', 'milan-bus.c', 'while (!told_to_end && ', 'while ((!told_to_end || bus_state() != BUS_GO) && ',
      'test_program', 'ProgramTest.ASignalEndsItBetweenResets'),
+    ('a forgotten pass goes on', 'bus.c', 'if (!passed)', 'if (0)', 'test_bus', 'BusDeathTest.AWaitWithoutAPassIsRefused'),
+    ('the interrupt is enabled before the mailbox is open', 'bus.c', 'CHI_REG_IRQ_ENABLE, 0);\n	interrupt_on',
+     'CHI_REG_IRQ_ENABLE, 1);\n	interrupt_on', 'test_bus', 'BusTest.TheInterruptComesBehindTheMailbox'),
     ('a signal above 31 ends it without the way back', 'milan-bus.c', 'number <= SIGRTMAX', 'number < 32', 'test_program',
      'ProgramTest.EachSignalThatEndsItGivesTheFabricBack'),
     ('memory of later allocations is not locked', 'realtime.c', 'MCL_CURRENT | MCL_FUTURE', 'MCL_CURRENT', 'test_program',

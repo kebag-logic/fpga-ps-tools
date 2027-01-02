@@ -11,6 +11,7 @@
 
 #include "bus.h"
 #include "fabric_model.h"
+#include "mbx_hal.h"
 #include "report.h"
 
 static struct fabric_model *fabric;
@@ -49,6 +50,15 @@ static enum irq_wait tests_wait(unsigned most_ms)
 {
 	tests_sleep(most_ms);
 	return model->wait_irq(0);
+}
+
+// The layer's tests know nothing of bus_pass (bus.h).
+void __real_mbx_hal_wait(void);
+void __wrap_mbx_hal_wait(void)
+{
+	if (bus_pass() != BUS_GO)
+		stop("RST_EPOCH has moved in a test that does not move it");
+	__real_mbx_hal_wait();
 }
 
 void mbx_model_bind(struct mbx_model *box, void (*wait)(void *ctx), void *ctx)

@@ -19,6 +19,8 @@ static struct image_identity image;
 static enum { DETACHED, ATTACHED, DATAPATH_RESET } state;
 static uint32_t epoch;
 static uint32_t alive;
+static bool interrupt_on;	// since this attach
+static bool passed;		// bus_pass was called since the last wait
 static struct bus_counts counts;
 
 static void look_at_epoch(void)
@@ -45,7 +47,8 @@ static const char *attach(bool in_the_log)
 		return why;
 	epoch = hardware->load(BLOCK_CSR, CSR_RST_EPOCH);
 	alive = hardware->load(BLOCK_CHI, CHI_REG_HOST_ALIVE);
-	hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 1u << CHI_IRQ_ENABLE_MBX_LSB);
+	hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 0);
+	interrupt_on = passed = false;
 	state = ATTACHED;
 	counts.attaches++;
 	return NULL;
@@ -83,6 +86,9 @@ enum bus_state bus_pass(void)
 	if (bus_state() == BUS_ATTACH_AGAIN)
 		return BUS_ATTACH_AGAIN;
 	hardware->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);
+	if (!interrupt_on)
+		hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 1u << CHI_IRQ_ENABLE_MBX_LSB);
+	interrupt_on = passed = true;
 	counts.passes++;
 	return BUS_GO;
 }
@@ -136,10 +142,13 @@ static void sleep_until_interrupt(void)
 void mbx_hal_wait(void)
 {
 	need_attached("wait");
+	if (!passed)
+		stop("wait: no bus_pass since the last wait");
 	// The answer to this load shows, too, that the stores before it have
 	// arrived. Otherwise the line could be high for records already served.
 	(void)hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);
 	sleep_until_interrupt();
+	passed = false;
 	look_at_epoch();
 }
 

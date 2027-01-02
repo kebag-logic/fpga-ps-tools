@@ -19,7 +19,8 @@
 #define BUS_WAIT_MOST_MS 12u
 
 // Check the fabric and take it, with each step in the log. NULL, or the refusal.
-// The mailbox is then as the last host left it.
+// The mailbox is then as the last host left it, and its interrupt is off until
+// the first bus_pass: open the mailbox in between.
 const char *bus_attach(const struct port *port, const struct image_identity *wanted);
 
 enum bus_state {
@@ -33,7 +34,9 @@ enum bus_state bus_state(void);
 // CHI_HOST_ALIVE, which the next bus_pass writes again.
 const char *bus_attach_again(void);
 
-// Call once before each service pass. Writes CHI_HOST_ALIVE (CHI-L05).
+// One call before EACH service pass. It carries what no call of the layer does:
+// CHI_HOST_ALIVE (CHI-L05) and the look at RST_EPOCH. So the layer's
+// ctrl_loop_run, which knows nothing of it, must not be used here. A second mbx_hal_wait without it ends the program.
 enum bus_state bus_pass(void);
 
 // Give the fabric back: its interrupt line goes low and stays low.

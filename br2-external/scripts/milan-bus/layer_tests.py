@@ -43,6 +43,8 @@ def main(checkout, out, group, back_end):
     host = [name for name in ctrl_build.HOST if name != STOCK]
     host += [str(back_end / name) for name in OURS] + [str(HERE / 'fabric_model.c'), str(HERE / 'layer_seam.c')]
     ctrl_build.HOST = ctrl_arms.HOST = tuple(host)
+    link = ctrl_build.fw_gtest.link
+    ctrl_build.fw_gtest.link = lambda build, objects, name: link(build, [*objects, '-Wl,--wrap=mbx_hal_wait'], name)
     ctrl_build.C_FLAGS += ('-D_DEFAULT_SOURCE', *(f'-I{folder}' for folder in (back_end, HERE, ctrl / 'chi', ctrl / 'hal')))
     print(f'TALLY {stock} tests as the checkout has them, {run("back-end")} through the back end')
 

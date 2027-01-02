@@ -352,6 +352,13 @@ TEST_F(BusDeathTest, ABrokenDeviceEndsTheProgram) {
     EXPECT_EXIT(mbx_hal_wait(), testing::ExitedWithCode(1), "STOP: the interrupt cannot be switched on");
 }
 
+TEST_F(BusDeathTest, AWaitWithoutAPassIsRefused) {
+    open_loop();
+    expect_stop([] { mbx_hal_wait(); }, "wait: no bus_pass since the last wait");
+    sleep_once();
+    expect_stop([] { mbx_hal_wait(); }, "wait: no bus_pass since the last wait");
+}
+
 // ---- CHI_HOST_ALIVE and RST_EPOCH --------------------------------------------
 
 TEST_F(BusTest, AliveCountsEachPassOnce) {
@@ -417,6 +424,19 @@ TEST_F(BusTest, AMovedEpochBetweenBusyPassesIsTold) {
     fabric_model_reset_datapath(fabric);
     ASSERT_EQ(fabric->rst_epoch, 0u);
     EXPECT_EQ(bus_pass(), BUS_ATTACH_AGAIN);
+}
+
+// CHI_CONTRACT.md, "How a host attaches": the mailbox is opened, then its interrupt enabled
+TEST_F(BusTest, TheInterruptComesBehindTheMailbox) {
+    fabric->chi[kChiIrqEnable / 4] = 1;  // the last program was killed
+    attach();
+    ASSERT_TRUE(fresh_mailbox());
+    EXPECT_EQ(find(CALL_STORE, BLOCK_CHI, kChiIrqEnable) < find(CALL_STORE, BLOCK_MBX, kIrqEnable), true);
+    EXPECT_EQ(fabric->chi[kChiIrqEnable / 4], 0u) << "enabled before the mailbox is open";
+    EXPECT_EQ(bus_pass(), BUS_GO);
+    EXPECT_EQ(fabric->chi[kChiIrqEnable / 4], 1u);
+    bus_pass();
+    EXPECT_EQ(count(CALL_STORE, BLOCK_CHI, kChiIrqEnable), 2u);
 }
 
 TEST_F(BusTest, DetachTakesTheLineDown) {
