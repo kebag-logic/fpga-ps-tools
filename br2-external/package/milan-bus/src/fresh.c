@@ -15,11 +15,12 @@
 
 #define MOST_EVENTS (MBX_EVT_WORDS / MBX_EV_WORDS)
 
-bool fresh_mailbox(void)
+bool fresh_mailbox(struct old_records *old)
 {
 	static const uint32_t rx_words[MBX_N_CH] = MBX_CH_RX_WORDS_TBL;
 	struct mbx_event event;
 	struct mbx_frame frame;
+	struct old_records taken = { 0 };
 
 	if (!mbx_open())
 		return false;
@@ -32,10 +33,14 @@ bool fresh_mailbox(void)
 	// The timers and the tick post nothing more, so their last record is
 	// within one ring of here. What follows it is news and may stay.
 	for (unsigned i = 0; i < MOST_EVENTS && mbx_event_take(&event); i++)
-		;
+		taken.events++;
 	for (unsigned ch = 0; ch < MBX_N_CH; ch++)
-		for (unsigned i = 0; i < rx_words[ch] / MBX_RX_HDR_WORDS; i++)
+		for (unsigned i = 0; i < rx_words[ch] / MBX_RX_HDR_WORDS; i++) {
 			if (mbx_rx_take(ch, &frame) == MBX_STATUS_EMPTY)
 				break;
+			taken.frames++;
+		}
+	if (old)
+		*old = taken;
 	return true;
 }

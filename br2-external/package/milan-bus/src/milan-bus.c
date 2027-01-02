@@ -133,14 +133,14 @@ static bool parse(int count, char **text, struct options *options)
 //   centiseconds, bus_counts           tallies of the whole run
 //   mbx.c's count of sent frames       orders frames that wait together; none waits after a reset
 // Everything else is set anew here, in bus_attach_again or in mbx_open.
-static void open_loop(const char *why_not_attached, struct ctrl_loop *loop)
+static void open_loop(const char *why_not_attached, struct ctrl_loop *loop, struct old_records *old)
 {
 	static const uint64_t no_mac[MBX_N_IF];	// no channel is open, so no frame is compared with it
 
 	if (why_not_attached)
 		stop("%s", why_not_attached);
 	ctrl_loop_init(loop);
-	if (!fresh_mailbox())
+	if (!fresh_mailbox(old))
 		stop("the mailbox has another contract: ID 0x%08" PRIx32 ", CAPS 0x%08" PRIx32,
 		     mbx_hal_read32(MBX_REG_ID), mbx_hal_read32(MBX_REG_CAPS));
 	if (!ctrl_loop_add_tick(loop, on_centisecond) || !ctrl_loop_open(loop, 0, no_mac))
@@ -154,7 +154,7 @@ static void run(const struct port *port, uint64_t began, uint32_t seconds, struc
 
 	while (!told_to_end && (!seconds || port->clock_us() - began < seconds * UINT64_C(1000000))) {
 		if (bus_pass() == BUS_ATTACH_AGAIN) {
-			open_loop(bus_attach_again(), loop);
+			open_loop(bus_attach_again(), loop, NULL);
 			continue;
 		}
 		// Not before the pass: the console is slow, and CHI_HOST_ALIVE waits for nobody
@@ -171,6 +171,7 @@ int main(int count, char **text)
 	static struct ctrl_loop loop;
 	const struct port *port;
 	struct options options;
+	struct old_records old;
 	const char *why;
 
 	if (!parse(count, text, &options)) {
@@ -187,7 +188,8 @@ int main(int count, char **text)
 		why = realtime_start(PRIORITY_CONTROL_LOOP);
 	if (why)
 		stop("%s", why);
-	open_loop(bus_attach(port, &options.image), &loop);
+	open_loop(bus_attach(port, &options.image), &loop, &old);
+	report("taken out of the mailbox: %u old event records, %u old frames", old.events, old.frames);
 	report("the loop runs, longest wait %u ms", BUS_WAIT_MOST_MS);
 
 	const uint64_t began = port->clock_us();
@@ -195,7 +197,7 @@ int main(int count, char **text)
 	const uint64_t ran_ms = (port->clock_us() - began) / 1000;
 
 	if (bus_state() == BUS_GO)
-		fresh_mailbox();
+		fresh_mailbox(NULL);
 	bus_detach();
 	const struct bus_counts counts = bus_counts();
 	report("GOOD: %" PRIu32 " centiseconds in %" PRIu64 " ms, %" PRIu32 " attach(es), %" PRIu32 " passes, %" PRIu32

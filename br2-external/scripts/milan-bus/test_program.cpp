@@ -246,6 +246,20 @@ TEST_F(ProgramTest, AttachesAgainWhenTheDatapathWasReset) {
     EXPECT_EQ(passes, alive);
 }
 
+// Dead for half a second: the tick goes on, and fills the ring of 16 records after 160 ms.
+TEST_F(ProgramTest, SaysWhatAKilledRunLeft) {
+    fabric->kill_at = 500;
+    const Result killed = run({"--image-without-identity"});
+    EXPECT_EQ(killed.code, -1);
+    EXPECT_THAT(killed.text, HasSubstr("\ntaken out of the mailbox: 0 old event records, 0 old frames\n"));
+    fabric->kill_at = 0;
+    fabric_model_advance(fabric, 500);
+    const Result told = run({"--image-without-identity", "--seconds", "1"});
+    EXPECT_EQ(told.code, 0);
+    EXPECT_THAT(told.text, HasSubstr("\ntaken out of the mailbox: 16 old event records, 0 old frames\n"));
+    EXPECT_THAT(told.text, ContainsRegex("\nGOOD: (99|100) centiseconds in 1000 ms"));
+}
+
 // The datapath is reset again and again, so that no pass is ever reached.
 TEST_F(ProgramTest, ASignalEndsItBetweenResets) {
     fabric->on_call = [](fabric_model* f) {

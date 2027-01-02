@@ -68,7 +68,7 @@ int program(fabric_model* fabric) {
     seen->started_ms = fabric->box->now_ms;
     const uint32_t sent = fabric->box->tx_sent;
     if (std::freopen("/dev/null", "w", stdout) == nullptr || bus_attach(fabric_model_open(fabric), &image) != nullptr ||
-        !fresh_mailbox() || !ctrl_app_compose(&app, &config) ||
+        !fresh_mailbox(nullptr) || !ctrl_app_compose(&app, &config) ||
         !ctrl_loop_add_tick(&app.loop, [] { seen->centiseconds++; }) || !ctrl_app_open(&app, &config)) {
         return 2;
     }

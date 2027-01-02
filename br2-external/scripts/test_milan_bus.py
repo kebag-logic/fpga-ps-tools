@@ -50,7 +50,7 @@ BINARIES = {  # name: (the package's sources, the checkout's, link options, leas
     'test_bus': (BACK_END, (*LAYER, MODEL), [], 50),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
-                     wraps('clock_getres mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 15),
+                     wraps('clock_getres mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 16),
     'test_uio': (('port.c', 'report.c', 'uio.c'), (), wraps('open access fstat flock mmap'), 51),
 }
 

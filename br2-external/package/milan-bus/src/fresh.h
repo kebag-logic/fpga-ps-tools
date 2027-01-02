@@ -9,7 +9,12 @@
 
 // Every source of the mailbox off, and nothing of an earlier run left in its
 // receive and event rings. Before ctrl_loop_open, after each bus_attach.
-// False if the mailbox has another contract.
-bool fresh_mailbox(void);
+// False if the mailbox has another contract. Counts what it took out of the
+// rings in old, unless that is NULL. Timers that were armed cannot be counted:
+// no register tells.
+struct old_records {
+	unsigned events, frames;
+};
+bool fresh_mailbox(struct old_records *old);
 
 #endif

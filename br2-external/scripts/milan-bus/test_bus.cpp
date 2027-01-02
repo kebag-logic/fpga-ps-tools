@@ -76,7 +76,7 @@ class BusTest : public testing::Test {
     }
     void open_attached() {
         static const uint64_t no_mac[MBX_N_IF] = {};
-        ASSERT_TRUE(fresh_mailbox());
+        ASSERT_TRUE(fresh_mailbox(&old));
         ctrl_loop_init(&loop);
         centiseconds = 0;
         ASSERT_TRUE(ctrl_loop_add_tick(&loop, [] { centiseconds++; }));
@@ -141,6 +141,7 @@ class BusTest : public testing::Test {
     fabric_model* fabric = nullptr;
     const struct port* hardware = nullptr;
     ctrl_loop loop;
+    struct old_records old = {};
     const struct bus_counts before = bus_counts();
 };
 using BusDeathTest = BusTest;
@@ -615,7 +616,7 @@ TEST_F(BusTest, AMovedEpochBetweenBusyPassesIsTold) {
 TEST_F(BusTest, TheInterruptComesBehindTheMailbox) {
     fabric->chi[kChiIrqEnable / 4] = 1;  // the last program was killed
     attach();
-    ASSERT_TRUE(fresh_mailbox());
+    ASSERT_TRUE(fresh_mailbox(&old));
     EXPECT_EQ(find(CALL_STORE, BLOCK_CHI, kChiIrqEnable) < find(CALL_STORE, BLOCK_MBX, kIrqEnable), true);
     EXPECT_EQ(fabric->chi[kChiIrqEnable / 4], 0u) << "enabled before the mailbox is open";
     EXPECT_EQ(bus_pass(), BUS_GO);
@@ -680,8 +681,11 @@ TEST_F(BusTest, FreshMeansNoSourceAndNoOldRecord) {
         mbx_timer_arm(slot, 1, 5 + slot);
     }
     fabric_model_advance(fabric, 12);  // some have expired, the ring has records, others run
-    ASSERT_NE(fabric->box->evt_head, fabric->box->evt_tail);
-    ASSERT_TRUE(fresh_mailbox());
+    const unsigned records = static_cast<uint16_t>(fabric->box->evt_head - fabric->box->evt_tail) / 4u;
+    ASSERT_GT(records, 0u);
+    ASSERT_TRUE(fresh_mailbox(&old));
+    EXPECT_EQ(old.events, records);
+    EXPECT_EQ(old.frames, 0u);
     EXPECT_EQ(fabric->box->irq_enable, 0u);
     EXPECT_EQ(fabric->box->filter_en, 0u);
     EXPECT_EQ(fabric->box->tick_ctl, 0u);
@@ -699,6 +703,7 @@ TEST_F(BusTest, AnOldFrameIsNotServedAgain) {
     receive(2);
     receive_srp(4);
     open_loop();  // a kill takes nothing with it: the program only starts again
+    EXPECT_EQ(old.frames, 3u);
     turn(10);
     EXPECT_EQ(frames, 0u);
     receive(3);
@@ -718,7 +723,7 @@ TEST_F(BusTest, FreshRefusesAnotherContract) {
     }, hardware->store, hardware->arm, hardware->wait_irq, hardware->clock_us, hardware->sleep_us};
     under = hardware;
     ASSERT_EQ(bus_attach(&other, &kNoIdentity), nullptr);
-    EXPECT_FALSE(fresh_mailbox());
+    EXPECT_FALSE(fresh_mailbox(&old));
     bus_detach();
 }
 
