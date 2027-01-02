@@ -5,8 +5,9 @@ calls. `package/milan-bus` implements the bus part of that layer on
 `/dev/uio0`, so that the same firmware runs as a Linux program on the ARM.
 How the window gets into Linux: [README-FABRIC.md](README-FABRIC.md).
 
-It runs the layer's own loop, without a protocol yet. ADP, ACMP, AECP and the
-rest follow when the saved state has a back end, too.
+It runs the layer's own loop, without a protocol yet. The saved state that ADP,
+ACMP and AECP need has its back end: [README-STATE.md](README-STATE.md). The
+program does not open it before the first protocol is there.
 
 ```
 milan-bus --image-without-identity [--seconds N]
@@ -155,7 +156,7 @@ streams are the fabric's own, then gPTP and SRP, then ATDECC and MAAP.
 | above 60 | the gPTP program; reserved, no value used yet |
 | 60 | the control loop |
 | 50 | the kernel's interrupt threads (real-time profile only) |
-| none | everything else |
+| none | everything else, also the program's own thread that will write the saved state |
 
 The program changes its own thread only. Open: with the real-time profile the
 thread of interrupt 61 stands at 50 beside the network's, so traffic on the
@@ -204,8 +205,11 @@ is copied here.
 The package's own files are under CERN-OHL-W-2.0, as the layer is. Its text is in
 [LICENSES](../LICENSES/CERN-OHL-W-2.0.txt), the same as in milan-fpga. These files
 have it, and each says so in its first lines: all in `package/milan-bus/src` and
-`scripts/milan-bus`, and `test_milan_bus.py` and `test_milan_bus_qemu.py` in
-`scripts`.
+`scripts/milan-bus`, and `test_milan_bus.py`, `test_milan_bus_qemu.py` and
+`test_saved_state.py` in `scripts`.
+
+The saved state includes one header of milan-fpga that is under GPL-2.0 or MIT, at
+the user's choice, `nvm_flash.h`. It is taken under MIT.
 
 For a newer commit: change both numbers and the hashes, then run the tests. They
 refuse a checkout that is not that commit or has changes.
@@ -256,8 +260,8 @@ Not shown:
 - The order of loads and stores on the real processor. It is read from Linux's
   sources only; no test looks for it.
 - The rests under a real flood of frames, and what the threads below then get.
-- The longest pause of the loop while the state is being saved. That part of the
-  requirement comes with the saved state's back end.
+- The longest pause of the loop while the state is being saved, on a board. On a PC:
+  [README-STATE.md](README-STATE.md).
 - How late a wake is, idle or under load.
 
 ## How to change it
