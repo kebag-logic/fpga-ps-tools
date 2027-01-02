@@ -29,6 +29,7 @@ SOURCE = os.path.join(HERE, '../package/milan-window/src/milan-irq.c')
 CLEAN = 'wrong 0, reload 0, sources off, line low, ring empty'
 MBX, CHI = 1 << 12, 2 << 12
 NOW_MS, EVT_HEAD = 0x10, 0x60
+LATE = 'posts-w6=6 slow-read=8 late-w6='  # two records in the second interrupt, and then the program is away
 OWN = object()  # only with the small model: the fault is in its records
 
 CASES = (  # name, faults, arguments, exit code, text in the last line, [what the model must say], [OWN]
@@ -69,10 +70,12 @@ CASES = (  # name, faults, arguments, exit code, text in the last line, [what th
     ('AMAP record in the run', 'posts-w6=8', '-n 2', 1, 'record of type 8 (AMAP_LIVE_WRITE) in the run'),
     ('TIMER record in the run', 'posts-w6=1', '-n 2', 1, 'record of type 1 (TIMER) in the run', OWN),
     ('SEQ jumps', 'gap=31', '-n 2', 1, 'record with SEQ 32 where 31 must be', OWN),
-    ('wrong COUNT', 'wrong-count', '-n 2', 1, 'the first tick says that ticks began at', OWN),
-    ('wrong time', 'wrong-time=32', '-n 3', 1, 'ms with COUNT 1, the one before was at', OWN),
+    ('wrong COUNT', 'wrong-count', '-n 2', 1, 'STOP: a record for 2 ticks: the ring was full', OWN),
+    ('wrong time', 'wrong-time=32', '-n 3', 1, ' ms, the one before was at', OWN),
     ('a tick comes while a record of the datapath is served', f'posts-w6=6 slow-read={NOW_MS}', '-n 2', 0, 'GOOD: 2 interrupts with a tick, 3 in all'),
     ('the same, behind the read of EVT_HEAD', f'posts-w6=6 slow-read={EVT_HEAD}', '-n 2', 0, 'GOOD: 2 interrupts with a tick, 3 in all'),
+    ('away for 100 ms before a W6', f'{LATE}100', '-n 10', 0, 'GOOD: 10 interrupts with a tick'),
+    ('away for 250 ms before a W6', f'{LATE}250', '-n 10', 1, 'STOP: a record for 11 ticks: the ring was full'),
     ('program away for 200 ms', 'asleep=200 quiet', '-n 2', 1, 'the ring was full'),
     ('RST_EPOCH moves', 'epoch', '-n 9', 1, 'RST_EPOCH changed, 0x00000001 to 0x00000002'),
     ('link lost', 'link', '-n 9', 1, 'MAC_STATUS changed, 0x0000000d to 0x0000000c'),
@@ -128,6 +131,33 @@ def one_case(program, case):
     last = said[-1] if said else ''
     good = text in last and model and f'code {code},' in model[0] and state in model[0] and 'wrong 0, reload 0' in model[0]
     return name, good, last if good else '\n'.join(lines), lines
+
+
+def full_ring(program, work, model, results, pool):
+    """Away for so long that ticks wait for room: no such run may end GOOD. Two checks see it, each one alone too."""
+    def ends(program):
+        return {ms: said[-1] for ms, (_, _, said) in
+                zip(range(151, 260), pool.map(lambda ms: run(program, f'{LATE}{ms}', '-n 10'), range(151, 260)))}
+    last = ends(program)
+    check('away for 151 to 259 ms before a W6', all(line.startswith('STOP: ') for line in last.values()),
+          f'{len(last)} runs, {sum("ring was full" in line for line in last.values())} name the full ring, the others the time of a tick', results)
+    each = '			if (count != 1)\n'
+    whole = '	if (tally[TICK] != tick_sum)\n'
+    for name, old, new, good, text in (
+            ('only the sum of COUNT is checked', each, '			if (0)\n', 0, 'ticks came in'),
+            ('only each COUNT is checked', whole, '	if (0)\n', 0, 'a record for'),
+            ('neither is checked: a GOOD with a full ring is possible', None, None, 1, '')):
+        source = open(SOURCE).read()
+        for text_old, text_new in ((old, new),) if old else ((each, '			if (0)\n'), (whole, '	if (0)\n')):
+            assert source.count(text_old) == 1
+            source = source.replace(text_old, text_new)
+        source = source.replace('now - tick_ms != TICK_MS', 'now - tick_ms != count * TICK_MS')
+        path = os.path.join(work, 'full-ring.c')
+        with open(path, 'w') as file:
+            file.write(source)
+        last = ends(build(work, 'full-ring', path, model)).values()
+        goods = sum(line.startswith('GOOD') for line in last)
+        check(name, bool(goods) == good and any(text in line for line in last), f'{goods} of {len(last)} runs end GOOD', results)
 
 
 def stops(program, results, pool):
@@ -191,6 +221,7 @@ def main():
         lines, state, said = run(build(work, 'time-first', path, model), f'posts-w6=6 slow-read={NOW_MS}', '-n 2')
         check('the time read before EVT_HEAD: the false STOP is seen', re.match(r'STOP: tick at (\d+) ms, but the program woke at (\d+) ms', said[-1]),
               said[-1], results)
+        full_ring(program, work, model, results, pool)
         stops(program, results, pool)
     print(f'{sum(results)} of {len(results)} right')
     return 0 if all(results) else 1

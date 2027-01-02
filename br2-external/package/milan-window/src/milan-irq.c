@@ -91,7 +91,7 @@ static volatile int head_fresh;		/* ... and not used for EVT_TAIL yet */
 static volatile uint32_t left;		/* words in the ring when the way back began */
 static volatile int back;		/* the way back was read back as right */
 
-static unsigned long tally[TYPES], interrupts, ticks, tick_sum;
+static unsigned long tally[TYPES], interrupts, tick_sum;
 static uint32_t tail, next_seq, tick_ms;
 static int know_seq, know_tick;
 
@@ -358,8 +358,11 @@ static unsigned int read_records(uint32_t head, int during, int ticking, uint32_
 		if (during && type == TICK) {
 			uint32_t count = look(MBX, place + 4) & 0xffff, now = look(MBX, place + 12);
 
-			if (!count || (know_tick && now - tick_ms != count * TICK_MS))
-				stop("tick at %u ms with COUNT %u, the one before was at %u ms", now, count, tick_ms);
+			/* Ticks that find no room wait, and come as one record with their number */
+			if (count != 1)
+				stop("a record for %u ticks: the ring was full, the program was away for 150 ms or more", count);
+			if (know_tick && now - tick_ms != TICK_MS)
+				stop("tick at %u ms, the one before was at %u ms", now, tick_ms);
 			if (!found++)
 				*oldest = now;
 			tick_sum += count;
@@ -436,7 +439,6 @@ static int take_interrupt(uint32_t count, uint32_t base, int ticking, uint32_t *
 	found = read_records(head, 1, ticking, &oldest);
 	serve("W6", head);
 	check_low();
-	ticks += found;
 	if (!found)
 		return 0;
 	*delay = now - oldest;
@@ -455,7 +457,7 @@ static int by_size(const void *one, const void *two)
 static void run(unsigned int wanted_ticks)
 {
 	uint32_t before[COUNT(watched)], after[COUNT(watched)], delays[MAX], count = 0, base, n0, n1, delay, first;
-	unsigned long linux_before, linux_after, records;
+	unsigned long linux_before, linux_after;
 	unsigned int done = 0;
 
 	show_watched("before", before);
@@ -519,8 +521,7 @@ static void run(unsigned int wanted_ticks)
 	linux_after = linux_count();
 	show_watched("after", after);
 
-	records = ticks + tally[COUNTERS] + tally[AVB_INFO];
-	printf("records: %lu TICK, %lu COUNTERS_CHANGED, %lu AVB_INFO_CHANGED\n", ticks, tally[COUNTERS], tally[AVB_INFO]);
+	printf("records: %lu TICK, %lu COUNTERS_CHANGED, %lu AVB_INFO_CHANGED\n", tally[TICK], tally[COUNTERS], tally[AVB_INFO]);
 	printf("interrupts: program %lu, uio %lu, /proc/interrupts %lu; %u with a tick, %lu without\n", interrupts,
 	       number("event", 0) - base, linux_after - linux_before, done, interrupts - done);
 	printf("ticks: COUNT together %lu, NOW_MS from %u to %u is %u ms\n", tick_sum, first, tick_ms, tick_ms - first);
@@ -529,10 +530,8 @@ static void run(unsigned int wanted_ticks)
 	       delays[done / 2], delays[done - 1]);
 	if (number("event", 0) - base != interrupts || linux_after - linux_before != interrupts)
 		stop("the counts of interrupts differ");
-	if (tick_ms - first != tick_sum * TICK_MS)
-		stop("the ticks do not fit to NOW_MS");
-	if (interrupts > records || tally[TICK] != ticks)
-		stop("the records do not fit to the interrupts");
+	if (tally[TICK] != tick_sum)
+		stop("%lu ticks came in %lu records: the ring was full", tick_sum, tally[TICK]);
 	for (unsigned int i = 0; i < COUNT(watched); i++)
 		if (after[i] != before[i] && watched[i].offset != MISMATCH)
 			stop("%s changed, 0x%08x to 0x%08x", watched[i].name, before[i], after[i]);

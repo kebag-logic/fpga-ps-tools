@@ -38,7 +38,7 @@ static struct model {
 	/* the fabric */
 	uint64_t us;
 	uint32_t chi_enable, epoch, mac;
-	int stuck_high, served, taken, slow;
+	int stuck_high, served, taken, slow, late;
 #ifdef MBX_MODEL
 	uint32_t ms_bias;
 #else
@@ -301,6 +301,10 @@ static void model_store(volatile void *at, uint32_t value)
 	int map = locate(at, &offset);
 	long planted;
 
+	/* Once, before a W6 that serves two records or more: the program is away */
+	if (fault("late-w6", &planted) && map == M_MBX && offset == 0x64 && box_read(0x18) &&
+	    (uint16_t)(value - box_read(0x64)) >= 8 && !m->late++)
+		pass(planted * 1000);
 	pass(20);
 	if (m->stores < STORES) {
 		m->store[m->stores].map = map;
