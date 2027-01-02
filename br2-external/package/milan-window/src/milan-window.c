@@ -10,7 +10,7 @@
  *   -r  tests only: look for /sys and /dev in this folder
  *
  * Exit code: 0 GOOD; 1 STOP, something is not right; 2 NO WINDOW, nothing was
- * read. Without one of these words as the last line there is no verdict.
+ * read; 3 no output possible; 64 wrong options. Without one of these words as the last line there is no verdict.
  *
  * An access without a fabric behind it hangs the ARM. So nothing is read
  * before Linux shows the window exactly as it must be, with the record that
@@ -46,6 +46,11 @@ static uint32_t last[REGS];
 static unsigned long changes, reads;
 static const char *volatile reading = "nothing";
 
+/* It writes nothing */
+static void undo(void)
+{
+}
+
 /* A bus error comes as a signal. What the last output says counts, so it is
  * written directly. */
 static void bus_error(int number)
@@ -57,8 +62,8 @@ static void bus_error(int number)
 	if (write(STDOUT_FILENO, text, sizeof(text) - 1) < 0 ||
 	    write(STDOUT_FILENO, name, strlen(name)) < 0 ||
 	    write(STDOUT_FILENO, "\n", 1) < 0)
-		_exit(3);
-	_exit(1);
+		_exit(NO_OUTPUT);
+	_exit(STOPPED);
 }
 
 static void open_window(void)
@@ -177,20 +182,9 @@ static void many_reads(unsigned long wanted)
 	       wanted, now - begin, slowest * 1e3, regs[slow].name);
 }
 
-static unsigned long count(const char *text)
-{
-	char *rest;
-	unsigned long value = strtoul(text, &rest, 10);
-
-	if (*text < '0' || *text > '9' || *rest || !value)
-		stop("'%s' is no number above 0", text);
-	return value;
-}
-
 int main(int argc, char **argv)
 {
 	unsigned long time = 60, turns = 1000000, events;
-	uint32_t crc, size;
 	int option;
 
 	while ((option = getopt(argc, argv, "t:n:r:")) != -1) {
@@ -201,20 +195,17 @@ int main(int argc, char **argv)
 		else if (option == 'r')
 			root = optarg;
 		else
-			stop("usage: milan-window [-t seconds] [-n reads] [-r folder]");
+			end(WRONG_USE, "STOP", "usage: milan-window [-t seconds] [-n reads] [-r folder]");
 	}
 	signal(SIGBUS, bus_error);
 	check_maps();
-	crc = cell("fabric-crc32");
-	size = cell("fabric-size");
-	if (!size)
-		stop("the record says that the fabric file was empty");
+	check_record();
 	events = number("event", 0);
 	open_window();
 
 	first_round();
 	printf("CHI_BUILD 0x%08x%08x%s\n", last[3], last[2], last[3] | last[2] ? "" : ": the fabric does not say which build it is");
-	printf("fabric file that U-Boot loaded: crc32 %08x, %u bytes\n", crc, size);
+	printf("fabric file that U-Boot loaded: crc32 %08x, %u bytes\n", loaded.crc32, loaded.size);
 	printf("CHI_BUILD and this file are not bound to each other: nothing here proves that the running fabric is this file\n");
 
 	compare_clocks(time);
@@ -225,5 +216,5 @@ int main(int argc, char **argv)
 	if (number("event", 0) != events)
 		stop("an interrupt came, but every mask of the fabric should be 0");
 	printf("interrupts 0\n");
-	end(0, "GOOD", "%lu s, %lu reads, none wrong%s", time, reads, *root ? " (test files, not a fabric)" : "");
+	end(ALL_GOOD, "GOOD", "%lu s, %lu reads, none wrong%s", time, reads, *root ? " (test files, not a fabric)" : "");
 }

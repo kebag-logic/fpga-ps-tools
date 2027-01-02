@@ -17,7 +17,8 @@
  * own records (stream counters, AVB information) at any time: they are served
  * and counted apart. Every other kind of record ends the run.
  *
- * The last line begins with GOOD, STOP or NO WINDOW (exit code 0, 1 or 2).
+ * The last line begins with GOOD, STOP or NO WINDOW (exit code 0, 1 or 2; 3 no
+ * output possible, 64 wrong options).
  * As with milan-window, no last line at all means that the ARM hangs. With
  * -n of 10 or less every write is on the wire before it is done.
  *
@@ -98,13 +99,9 @@ static int know_seq, know_tick;
 
 static void way_back(void);
 
-/* The sources go off before the text: the console may be stuck */
-#undef stop
-#define stop(...) finish(1, "STOP", __VA_ARGS__)
-#define finish(...) do { way_back(); tell_way_back(); end(__VA_ARGS__); } while (0)
-
-static void tell_way_back(void)
+static void undo(void)
 {
+	way_back();
 	if (written)
 		printf("way back: %s, %u records were left in the ring\n",
 		       back ? "sources off, line low" : "NOT RIGHT", left / RECORD_WORDS);
@@ -196,8 +193,8 @@ static void signalled(int number)
 	else if (back)
 		strcpy(text + 16, ", way back done\n");
 	if (write(STDOUT_FILENO, text, strlen(text)) < 0)
-		_exit(3);
-	_exit(1);
+		_exit(NO_OUTPUT);
+	_exit(STOPPED);
 }
 
 /* Every signal that would end the program. The C library keeps the first
@@ -546,6 +543,8 @@ static void run(unsigned int wanted_ticks)
 			stop("%s changed, 0x%08x to 0x%08x", watched[i].name, before[i], after[i]);
 }
 
+#define USAGE "usage: milan-irq [-r folder] (-n 1..100 | -c)"
+
 int main(int argc, char **argv)
 {
 	unsigned long wanted_ticks = 0;
@@ -555,20 +554,19 @@ int main(int argc, char **argv)
 		if (option == 'r')
 			root = optarg;
 		else if (option == 'n')
-			wanted_ticks = strtoul(optarg, NULL, 10);
+			wanted_ticks = count(optarg);
 		else if (option == 'c')
 			clean = 1;
 		else
-			return 2;
+			end(WRONG_USE, "STOP", USAGE);
 	}
-	if (optind != argc || clean == !!wanted_ticks || wanted_ticks > MAX) {
-		fprintf(stderr, "usage: milan-irq [-r folder] (-n 1..%d | -c)\n", MAX);
-		return 2;
-	}
+	if (optind != argc || clean == !!wanted_ticks || wanted_ticks > MAX)
+		end(WRONG_USE, "STOP", USAGE);
 
 	loud = wanted_ticks <= 10;
 	check_maps();
-	printf("fabric of %u bytes, crc32 %08x\n", cell("fabric-size"), cell("fabric-crc32"));
+	check_record();
+	printf("fabric of %u bytes, crc32 %08x\n", loaded.size, loaded.crc32);
 	atexit(way_back);
 	catch_signals();
 	alarm(30);
@@ -579,9 +577,9 @@ int main(int argc, char **argv)
 		way_back();
 		if (!back)
 			stop("the way back does not read back as right");
-		finish(0, "GOOD", "sources off");
+		end(ALL_GOOD, "GOOD", "sources off");
 	}
 	run(wanted_ticks);
-	finish(0, "GOOD", "%lu interrupts with a tick, %lu in all", wanted_ticks, interrupts);
+	end(ALL_GOOD, "GOOD", "%lu interrupts with a tick, %lu in all", wanted_ticks, interrupts);
 	return 0;
 }

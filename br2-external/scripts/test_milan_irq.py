@@ -123,8 +123,8 @@ def folder():
     return folders.root.name
 
 
-def run(program, faults, arguments):
-    done = subprocess.run([program, folder(), faults, *arguments.split()], capture_output=True, text=True, timeout=30)
+def run(program, faults, arguments, root=None):
+    done = subprocess.run([program, root or folder(), faults, *arguments.split()], capture_output=True, text=True, timeout=30)
     lines = done.stdout.splitlines()
     return lines, [line for line in lines if line.startswith('MODEL')], [line for line in lines if not line.startswith('MODEL')]
 
@@ -141,6 +141,20 @@ def one_case(program, case):
     last = said[-1] if said else ''
     good = text in last and model and f'code {code},' in model[0] and state in model[0] and 'wrong 0, reload 0' in model[0]
     return name, good, last if good else '\n'.join(lines), lines
+
+
+def refusals(program, results):
+    """What must end before the first access: a bad record of the load, options that mean nothing."""
+    for name, planted in (('size 0', bytes(4)), ('2 bytes', bytes(2)), ('empty', b''), ('missing', None)):
+        with tempfile.TemporaryDirectory(prefix='milan-irq-') as root:
+            lay_out(root, files={'device/of_node/fabric-size': planted})
+            os.makedirs(os.path.join(root, 'proc'))
+            _, model, said = run(program, 'trace', '-n 2', root)
+        check(f'record of the load: {name}', 'code 1, stores 0,' in model[0] and 'loads 0,' in model[1]
+              and ('file was empty' if planted == bytes(4) else 'no record of a loaded fabric') in said[-1], said[-1], results)
+    for arguments in ('-n 5x', '-n 0', '-n -1', '-n 101', '-n 2 -c', '-n 2 more', '-x', ''):
+        _, model, said = run(program, 'trace', arguments)
+        check(f'options "{arguments}"', 'code 64, stores 0,' in model[0] and 'loads 0,' in model[1] and said[-1].startswith('STOP: '), said[-1], results)
 
 
 def full_ring(program, work, model, results, pool):
@@ -237,6 +251,7 @@ def main():
         lines, state, said = run(build(work, 'time-first', path, model), f'posts-w6=6 slow-read={NOW_MS}', '-n 2')
         check('the time read before EVT_HEAD: the false STOP is seen', re.match(r'STOP: tick at (\d+) ms, but the program woke at (\d+) ms', said[-1]),
               said[-1], results)
+        refusals(program, results)
         full_ring(program, work, model, results, pool)
         stops(program, results, pool)
     print(f'{sum(results)} of {len(results)} right')

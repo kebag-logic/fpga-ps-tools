@@ -35,10 +35,18 @@ static const struct {
 
 static const char *root = "";
 
+/* Exit codes. Each has one meaning, in both programs. */
+enum { ALL_GOOD = 0, STOPPED = 1, NO_WINDOW = 2, NO_OUTPUT = 3, WRONG_USE = 64 };
+
+/* What a program must take back before it ends. Each program has its own. It
+ * runs before the last line is written: the console may be stuck. */
+static void undo(void);
+
 static void end(int code, const char *word, const char *format, ...)
 {
 	va_list list;
 
+	undo();
 	printf("%s: ", word);
 	va_start(list, format);
 	vprintf(format, list);
@@ -46,7 +54,7 @@ static void end(int code, const char *word, const char *format, ...)
 	printf("\n");
 	exit(code);
 }
-#define stop(...) end(1, "STOP", __VA_ARGS__)
+#define stop(...) end(STOPPED, "STOP", __VA_ARGS__)
 
 /* The bytes of a small file under the device's folder, or -1 */
 static int get(char *to, size_t size, const char *format, ...)
@@ -99,13 +107,37 @@ static uint32_t cell(const char *name)
 	       (uint8_t)text[2] << 8 | (uint8_t)text[3];
 }
 
+/* What the start script wrote down behind a complete load */
+static struct {
+	uint32_t crc32, size;
+} loaded;
+
+static void check_record(void)
+{
+	loaded.crc32 = cell("fabric-crc32");
+	loaded.size = cell("fabric-size");
+	if (!loaded.size)
+		stop("the record says that the fabric file was empty");
+}
+
+/* An option's number */
+static unsigned long count(const char *text)
+{
+	char *rest;
+	unsigned long value = strtoul(text, &rest, 10);
+
+	if (*text < '0' || *text > '9' || *rest || !value)
+		end(WRONG_USE, "STOP", "'%s' is no number above 0", text);
+	return value;
+}
+
 static void check_maps(void)
 {
 	char text[64];
 	unsigned long value;
 
 	if (get(text, sizeof(text), "name") < 1)
-		end(2, "NO WINDOW", "Linux has no /dev/uio0: no complete fabric load at this start. Nothing was read");
+		end(NO_WINDOW, "NO WINDOW", "Linux has no /dev/uio0: no complete fabric load at this start. Nothing was read");
 	if (strncmp(text, "milan-chi", 9))
 		stop("uio0 is '%s', not the fabric's window", text);
 	if (get(text, sizeof(text), "device/of_node/status") < 1 || strcmp(text, "okay"))
