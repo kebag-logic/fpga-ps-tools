@@ -162,6 +162,8 @@ static enum irq_wait model_wait_irq(unsigned most_ms)
 	}
 	if (m->came != seen)
 		end = IRQ_CAME;
+	if (m->wait_fails)
+		end = IRQ_BROKEN;
 	seen = m->came;
 	leave(m, CALL_WOKEN, BLOCK_CHI, 0, end);
 	return end;

@@ -35,6 +35,7 @@ constexpr image_identity kNoIdentity = {true, 0};
 
 uint32_t centiseconds;
 unsigned frames;
+uint8_t last_byte;  // of the last frame
 bool takes_frames;
 const struct port* under;  // what a changed port of one test stands on
 
@@ -47,8 +48,16 @@ class BusTest : public testing::Test {
         takes_frames = true;
     }
     // An ENTITY_DISCOVER from the network
-    void receive() {
+    void receive(uint8_t last) {
         uint8_t frame[82] = {0x91, 0xE0, 0xF0, 0x01, 0x00, 0x00, 0x02, 0, 0, 0, 0, 1, 0x22, 0xF0, 0xFA, 0x02, 0x00, 56};
+        frame[59] = last;
+        ASSERT_TRUE(mbx_model_rx(fabric->box, frame, sizeof frame, 0));
+        fabric_model_interrupt(fabric);
+    }
+    // An MSRPDU
+    void receive_srp(uint8_t last) {
+        uint8_t frame[60] = {0x01, 0x80, 0xC2, 0x00, 0x00, 0x0E, 0x02, 0, 0, 0, 0, 1, 0x22, 0xEA};
+        frame[59] = last;
         ASSERT_TRUE(mbx_model_rx(fabric->box, frame, sizeof frame, 0));
         fabric_model_interrupt(fabric);
     }
@@ -71,7 +80,12 @@ class BusTest : public testing::Test {
         ctrl_loop_init(&loop);
         centiseconds = 0;
         ASSERT_TRUE(ctrl_loop_add_tick(&loop, [] { centiseconds++; }));
-        ASSERT_TRUE(ctrl_loop_bind_rx(&loop, 0, [](void*, const mbx_frame*) { frames++; }, nullptr));
+        for (const unsigned channel : {0u, 4u}) {  // ADP and SRP, the first and the last
+            ASSERT_TRUE(ctrl_loop_bind_rx(&loop, channel, [](void*, const mbx_frame* frame) {
+                frames++;
+                last_byte = frame->bytes[59];
+            }, nullptr));
+        }
         ctrl_loop_set_rx_ready(&loop, 0, [](void*) { return takes_frames; });
         ASSERT_TRUE(ctrl_loop_open(&loop, 0, no_mac));
         fabric->trace_used = 0;
@@ -159,6 +173,7 @@ std::function<void(fabric_model*)> chi(uint32_t offset, uint32_t value) {
 INSTANTIATE_TEST_SUITE_P(, WrongWordTest, testing::Values(
     WrongWord{"CsrId", [](fabric_model* f) { f->csr_id = 0; }, "CSR ID is 0x00000000, not 0x4d494c4e"},
     WrongWord{"AllFabricVersion", [](fabric_model* f) { f->csr_version = 0x00020060; }, "CSR VERSION has the major 2, not 3"},
+    WrongWord{"NewerVersion", [](fabric_model* f) { f->csr_version = 0x00040060; }, "CSR VERSION has the major 4, not 3"},
     WrongWord{"ChiMagic", chi(0x000, 0x43490200), "CHI_ID is 0x43490200"},
     WrongWord{"ChiOldMajor", chi(0x000, 0x43480100), "CHI_ID has the major 1, not 2"},
     WrongWord{"ChiNewMajor", chi(0x000, 0x43480300), "CHI_ID has the major 3, not 2"},
@@ -366,6 +381,9 @@ TEST_F(BusDeathTest, ABrokenDeviceEndsTheProgram) {
     bus_pass();
     fabric->arm_fails = true;
     EXPECT_EXIT(mbx_hal_wait(), testing::ExitedWithCode(1), "STOP: the interrupt cannot be switched on");
+    fabric->arm_fails = false;
+    fabric->wait_fails = true;
+    EXPECT_EXIT(mbx_hal_wait(), testing::ExitedWithCode(1), "STOP: the interrupt's device does not answer");
 }
 
 TEST_F(BusDeathTest, AWaitWithoutAPassIsRefused) {
@@ -383,7 +401,7 @@ constexpr uint32_t kRestUs = 500, kBusyMostUs = 8000, kServiceUs = 20000;
 TEST_F(BusTest, ARecordThatIsNotTakenDoesNotSpin) {
     open_loop();
     takes_frames = false;
-    receive();
+    receive(1);
     const uint64_t began = fabric->linux_us;
     turn(2000);
     // At most three passes for a tick, and a rest in each other one
@@ -407,7 +425,7 @@ TEST_F(BusTest, ALoopWithoutAnEndOfWorkRests) {
     uint32_t slept = 0;
     for (uint32_t i = 0; i < kPasses; ++i) {
         mbx_model_set_rate(fabric->box, 0, 255, 1);  // new tokens: the fabric's own limit is not the subject
-        receive();
+        receive(1);
         const uint64_t start = fabric->linux_us;
         ASSERT_EQ(bus_pass(), BUS_GO);
         if (fabric->linux_us != start) {
@@ -606,6 +624,26 @@ TEST_F(BusTest, FreshMeansNoSourceAndNoOldRecord) {
     const uint16_t head = fabric->box->evt_head;
     fabric_model_advance(fabric, 1000);
     EXPECT_EQ(fabric->box->evt_head, head) << "a timer or the tick still runs";
+}
+
+// Frames that came for the last program, and one for this.
+TEST_F(BusTest, AnOldFrameIsNotServedAgain) {
+    open_loop();
+    turn();
+    receive(1);
+    receive(2);
+    receive_srp(4);
+    open_loop();  // a kill takes nothing with it: the program only starts again
+    turn(10);
+    EXPECT_EQ(frames, 0u);
+    receive(3);
+    turn(3);
+    EXPECT_EQ(frames, 1u);
+    EXPECT_EQ(last_byte, 3);
+    receive_srp(5);
+    turn(3);
+    EXPECT_EQ(frames, 2u);
+    EXPECT_EQ(last_byte, 5);
 }
 
 TEST_F(BusTest, FreshRefusesAnotherContract) {

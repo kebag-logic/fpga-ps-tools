@@ -43,7 +43,7 @@ struct fabric_model {
 	bool masked;
 	int32_t came;		// what a read of /dev/uio0 returns
 	uint32_t lost;		// so many of the next interrupts never reach the program
-	bool arm_fails;
+	bool arm_fails, wait_fails;
 
 	// The program's calls
 	uint32_t calls;

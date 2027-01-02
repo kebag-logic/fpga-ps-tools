@@ -102,8 +102,9 @@ extern "C" int __wrap_fstat(int fd, struct stat *status)
     return result;
 }
 
-extern "C" int __wrap_flock(int, int)
+extern "C" int __wrap_flock(int, int how)
 {
+    EXPECT_EQ(how, LOCK_EX | LOCK_NB) << "another program could share it, or this one would wait for it";
     if (locked) {
         errno = EWOULDBLOCK;
         return -1;

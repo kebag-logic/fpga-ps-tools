@@ -114,11 +114,11 @@ void send_discover(fabric_model* fabric) {
 
 // What the datapath plays from, as an earlier, whole start would have left it
 void publish(fabric_model* fabric) {
-    for (unsigned word = 0; word < sizeof fabric->box->pub[0] / 4; ++word) {
-        fabric->box->pub[0][word] = 0xA5000000u | word;
+    for (unsigned word = 0; word < sizeof fabric->box->pub / 4; ++word) {
+        (&fabric->box->pub[0][0])[word] = 0xA5000000u | word;
     }
-    for (unsigned word = 0; word < sizeof fabric->box->face[0] / 4; ++word) {
-        fabric->box->face[0][word] = 0x5A000000u | word;
+    for (unsigned word = 0; word < sizeof fabric->box->face / 4; ++word) {
+        (&fabric->box->face[0][0])[word] = 0x5A000000u | word;
     }
 }
 
