@@ -227,26 +227,24 @@ Then `milan-irq` on the same Linux, half an hour after its start. Both runs were
 | `BUS_ERR` of both blocks, `RST_EPOCH`, `MAC_STATUS` | as before | as before |
 | delay from a tick to the program, largest | not measured: it prints between | below 1 ms |
 
-**The programs have changed since then, and the present ones have not run on a
-board.** The board ran these:
+Those runs were made with older versions of both programs. Then both were changed,
+and the present ones ran once each on the same Linux, 84 minutes after the load.
+Both runs were `GOOD`:
 
-| Program | sha256 |
-| --- | --- |
-| `milan-window` | `76ec52a0d83bd9944df1540394eb049f77c8b2c841f98191b9ab6fd03cadcbfa` |
-| `milan-irq` | `8d90e3b316bd883ed8c700bdb7a62d87016c213171bfb78ccc28cf6935f5a8fb` |
+| Program in this branch | sha256 | Run |
+| --- | --- | --- |
+| `milan-window` | `2eb8bf31cd080bf60144fa3d14e68259596da6cb39dd9fad53fb4aa45a7ccdb0` | 60,000 ms of `NOW_MS` in 60.001 s, 1,000,000 reads in turn, none wrong, slowest 0.240 ms, no interrupt in that time |
+| `milan-irq -n 100` | `4a4dc6f6c218eefe7bd61830054004123a2e0d3f0c1f7b8e10d1223d4edab834` | 101 interrupts by all three counts, one of them only for a record of the datapath; 100 ticks in 100 records and 1000 ms; sources off and line low after the way back; largest delay below 1 ms |
 
-What has changed in `milan-irq` that could make a verdict wrong:
+A build with another compiler or in another folder may give other sums. The older
+versions had `76ec52a0...` and `8d90e3b3...`. What the present `milan-irq` does
+differently, and what of it the board has shown:
 
-- It read the time before it read where the ring ends. A tick between the two
-  reads could end a good run with `STOP: tick at ... ms, but the program woke at
-  ... ms`. That did not come.
-- It said `GOOD` also when a full ring had put several ticks into one record. The
-  runs above are not touched by that: the tool on the bench compared the records
-  with the ticks, 2 with 2 and 100 with 100.
-- Signals 32 to 64 ended it without the way back. None was sent.
-
-The writes and their order are the same as then. `milan-window` reads the same
-registers in the same order; its checks are shared with `milan-irq` now.
+- It reads where the ring ends before it reads the time. The other order could end
+  a good run with a false `STOP`. That never came on the board.
+- It stops when a full ring has put several ticks into one record. The older one
+  could say `GOOD` there. No run on the board had such a record.
+- It takes the way back after the signals 32 to 64 too. None was sent on the board.
 
 So interrupt 61 comes from the fabric to a program, is served, and comes again
 after the program has switched it on. The link and gPTP at the other end of the
