@@ -23,6 +23,21 @@
 #include "report.h"
 #include "uio.h"
 
+// The loop owes an answer within its service step of 20 ms, CTRL_LOOP_T_SVC_MS,
+// which it reaches in ten passes. What our sleeps take from that:
+//
+// Busy: a rest is due after each 8 ms awake, so a step has three at most, 1.5 ms.
+// The ten passes keep 18.5 ms, 1.85 ms each; the layer plans them with a slice
+// of CTRL_LOOP_SLICE_US, 0.95 ms for one stream each way.
+#define RESTS_IN_A_STEP (1u + 1000u * CTRL_LOOP_T_SVC_MS / BUSY_MOST_US)
+_Static_assert(RESTS_IN_A_STEP * REST_US + CTRL_LOOP_SHARE_PASSES * CTRL_LOOP_SLICE_US <= 1000u * CTRL_LOOP_T_SVC_MS,
+	       "the rests break the service step of a busy loop");
+// An interrupt was lost: 12 ms asleep, then 8 ms of passes before a rest is due.
+_Static_assert(1000u * BUS_WAIT_MOST_MS + BUSY_MOST_US <= 1000u * CTRL_LOOP_T_SVC_MS,
+	       "a rest falls into the service step behind a lost interrupt");
+// Others get more than the 5 % at which Linux would step in.
+_Static_assert(20u * REST_US > REST_US + BUSY_MOST_US, "Linux would stop the loop for 50 ms");
+
 static const char USAGE[] =
 	"usage: milan-bus (--image IDENTITY | --image-without-identity) [--seconds N]\n"
 	"  --image IDENTITY            run only on the image whose CHI_BUILD is these 16 hex digits\n"
@@ -113,7 +128,7 @@ static bool parse(int count, char **text, struct options *options)
 // A reset of the datapath sets everything in the fabric back, its clock too.
 // What we keep over it, and why:
 //   options, priority, /dev/uio0       not the fabric's
-//   told_to_end, began               Linux's
+//   told_to_end, began, rest.c's times Linux's
 //   centiseconds, bus_counts           tallies of the whole run
 //   mbx.c's count of sent frames       orders frames that wait together; none waits after a reset
 // Everything else is set anew here, in bus_attach_again or in mbx_open.
@@ -183,7 +198,8 @@ int main(int count, char **text)
 	bus_detach();
 	const struct bus_counts counts = bus_counts();
 	report("GOOD: %" PRIu32 " centiseconds in %" PRIu64 " ms, %" PRIu32 " attach(es), %" PRIu32 " passes, %" PRIu32
-	       " interrupts, %" PRIu32 " time-outs",
-	       centiseconds, ran_ms, counts.attaches, counts.passes, counts.interrupts, counts.timeouts);
+	       " interrupts, %" PRIu32 " time-outs, rests: %" PRIu32 " held, %" PRIu32 " busy",
+	       centiseconds, ran_ms, counts.attaches, counts.passes, counts.interrupts, counts.timeouts,
+	       counts.held_rests, counts.busy_rests);
 	return 0;
 }

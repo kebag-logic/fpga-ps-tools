@@ -9,8 +9,11 @@
 
 #include "chi_contract.h"
 #include "ctrl_plat_io.h"
+#include "mbx_contract.h"
 #include "mbx_hal.h"
+#include "mbx_wire.h"
 #include "report.h"
+#include "rest.h"
 
 #define CSR_RST_EPOCH 0x720u	// REGISTER_MAP.md in milan-fpga; no C header of it has this register
 
@@ -21,6 +24,7 @@ static uint32_t epoch;
 static uint32_t alive;
 static bool interrupt_on;	// since this attach
 static bool passed;		// bus_pass was called since the last wait
+static bool served;		// a record was taken or sent since the last wait
 static struct bus_counts counts;
 
 static void look_at_epoch(void)
@@ -48,7 +52,7 @@ static const char *attach(bool in_the_log)
 	epoch = hardware->load(BLOCK_CSR, CSR_RST_EPOCH);
 	alive = hardware->load(BLOCK_CHI, CHI_REG_HOST_ALIVE);
 	hardware->store(BLOCK_CHI, CHI_REG_IRQ_ENABLE, 0);
-	interrupt_on = passed = false;
+	interrupt_on = passed = served = false;
 	state = ATTACHED;
 	counts.attaches++;
 	return NULL;
@@ -60,6 +64,7 @@ const char *bus_attach(const struct port *port, const struct image_identity *wan
 
 	hardware = port;
 	image = *wanted;
+	rest_begin(port);
 	why = attach(true);
 	if (!why)
 		report("attached, RST_EPOCH %" PRIu32, epoch);
@@ -83,6 +88,8 @@ enum bus_state bus_pass(void)
 {
 	if (state == DETACHED)
 		need_attached("service pass");
+	if (rest_if_busy())
+		counts.busy_rests++;
 	if (bus_state() == BUS_ATTACH_AGAIN)
 		return BUS_ATTACH_AGAIN;
 	hardware->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);
@@ -112,6 +119,16 @@ static void need_mailbox_word(const char *what, uint32_t offset)
 		stop("%s 0x%" PRIx32 ": not a word of the mailbox", what, offset);
 }
 
+// Is it the tail of a ring that we read, or the head of one that we fill?
+static bool moves_a_ring(uint32_t offset)
+{
+	uint32_t in_channel = (offset - MBX_CH_BASE) % MBX_CH_STRIDE;
+
+	return offset == MBX_REG_EVT_TAIL ||
+	       (offset >= MBX_CH_BASE && offset < MBX_CH_BASE + MBX_N_CH * MBX_CH_STRIDE &&
+		(in_channel == MBX_CH_REG_RX_TAIL || in_channel == MBX_CH_REG_TX_HEAD));
+}
+
 uint32_t mbx_hal_read32(uint32_t byte_offset)
 {
 	need_mailbox_word("read of mailbox offset", byte_offset);
@@ -122,6 +139,7 @@ void mbx_hal_write32(uint32_t byte_offset, uint32_t value)
 {
 	need_mailbox_word("write to mailbox offset", byte_offset);
 	hardware->store(BLOCK_MBX, byte_offset, value);
+	served |= moves_a_ring(byte_offset);
 }
 
 static void sleep_until_interrupt(void)
@@ -130,15 +148,18 @@ static void sleep_until_interrupt(void)
 
 	if (!hardware->arm())
 		stop("the interrupt cannot be switched on");
+	rest_falls_asleep();
 	end = hardware->wait_irq(BUS_WAIT_MOST_MS);
+	rest_wakes_up();
 	if (end == IRQ_BROKEN)
 		stop("the interrupt's device does not answer");
 	counts.interrupts += end == IRQ_CAME;
 	counts.timeouts += end == IRQ_TIMEOUT;
 }
 
-// The caller has served everything it saw. What came since holds the line
-// high, a level, so arming with work waiting wakes at once: none is lost.
+// What came since the caller last looked at the rings holds the line high, a
+// level, so arming with work waiting wakes at once: none is lost. But a record
+// that the caller has seen and does not take would wake it for ever.
 void mbx_hal_wait(void)
 {
 	need_attached("wait");
@@ -146,9 +167,15 @@ void mbx_hal_wait(void)
 		stop("wait: no bus_pass since the last wait");
 	// The answer to this load shows, too, that the stores before it have
 	// arrived. Otherwise the line could be high for records already served.
-	(void)hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);
-	sleep_until_interrupt();
-	passed = false;
+	const bool line = mbx_field(hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS), CHI_IRQ_STATUS_MBX_LSB,
+				    CHI_IRQ_STATUS_MBX_WIDTH);
+	if (line && !served) {
+		rest_now();
+		counts.held_rests++;
+	} else {
+		sleep_until_interrupt();
+	}
+	passed = served = false;
 	look_at_epoch();
 }
 

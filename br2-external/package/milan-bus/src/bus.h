@@ -35,8 +35,9 @@ enum bus_state bus_state(void);
 const char *bus_attach_again(void);
 
 // One call before EACH service pass. It carries what no call of the layer does:
-// CHI_HOST_ALIVE (CHI-L05) and the look at RST_EPOCH. So the layer's
-// ctrl_loop_run, which knows nothing of it, must not be used here. A second mbx_hal_wait without it ends the program.
+// CHI_HOST_ALIVE (CHI-L05), the look at RST_EPOCH, and the rest of a busy loop
+// (priorities.h). So the layer's ctrl_loop_run, which knows nothing of it, must
+// not be used here. A second mbx_hal_wait without it ends the program.
 enum bus_state bus_pass(void);
 
 // Give the fabric back: its interrupt line goes low and stays low.
@@ -48,6 +49,8 @@ struct bus_counts {
 	uint32_t passes;
 	uint32_t interrupts;	// waits that an interrupt ended
 	uint32_t timeouts;	// waits that only the bound ended
+	uint32_t held_rests;	// sleeps because the line was held for a record that was not taken
+	uint32_t busy_rests;	// sleeps because the loop had no end of work
 };
 struct bus_counts bus_counts(void);
 

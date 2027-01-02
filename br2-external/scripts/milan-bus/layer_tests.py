@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OURS = ('port.c', 'identity.c', 'bus.c')
+OURS = ('port.c', 'identity.c', 'rest.c', 'bus.c')
 STOCK = 'host/mbx_plat_host.c'
 
 

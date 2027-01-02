@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2027 Kebag Logic
 // SPDX-License-Identifier: CERN-OHL-W-2.0
-// priorities.h: the one table of real-time priorities on the ARM.
+//
+// priorities.h: what the real-time programs on the ARM may take, in one table.
 //
 // The order follows the traffic's: the streams are the fabric's own, then gPTP
 // and SRP, then ATDECC and MAAP, then everything else.
@@ -14,5 +15,15 @@
 #define PRIORITIES_H
 
 #define PRIORITY_CONTROL_LOOP 60
+
+// A thread at 60 that never sleeps keeps everything below it off its CPU. So the
+// loop sleeps REST_US
+//   - when a wait would return at once for a record that the loop does not take;
+//   - after BUSY_MOST_US awake, each sleep of its own counted against that.
+// Others get at least 1/17 of the CPU, 5.9 %. That is more than the 5 % that
+// Linux would take by itself, but Linux takes them in one piece of 50 ms.
+// What it costs a service step of the loop: milan-bus.c has the calculation.
+#define REST_US 500u
+#define BUSY_MOST_US 8000u
 
 #endif

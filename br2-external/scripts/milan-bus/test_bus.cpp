@@ -34,6 +34,8 @@ constexpr uint32_t kTickMs = 10, kBoundMs = 12;
 constexpr image_identity kNoIdentity = {true, 0};
 
 uint32_t centiseconds;
+unsigned frames;
+bool takes_frames;
 const struct port* under;  // what a changed port of one test stands on
 
 class BusTest : public testing::Test {
@@ -41,7 +43,18 @@ class BusTest : public testing::Test {
     void SetUp() override {
         fabric = fabric_model_new();
         hardware = fabric_model_open(fabric);
+        frames = 0;
+        takes_frames = true;
     }
+    // An ENTITY_DISCOVER from the network
+    void receive() {
+        uint8_t frame[82] = {0x91, 0xE0, 0xF0, 0x01, 0x00, 0x00, 0x02, 0, 0, 0, 0, 1, 0x22, 0xF0, 0xFA, 0x02, 0x00, 56};
+        ASSERT_TRUE(mbx_model_rx(fabric->box, frame, sizeof frame, 0));
+        fabric_model_interrupt(fabric);
+    }
+    // The program's tallies go on over the cases
+    uint32_t held_rests() const { return bus_counts().held_rests - before.held_rests; }
+    uint32_t busy_rests() const { return bus_counts().busy_rests - before.busy_rests; }
     void TearDown() override {
         bus_detach();
         fabric_model_free(fabric);
@@ -58,6 +71,8 @@ class BusTest : public testing::Test {
         ctrl_loop_init(&loop);
         centiseconds = 0;
         ASSERT_TRUE(ctrl_loop_add_tick(&loop, [] { centiseconds++; }));
+        ASSERT_TRUE(ctrl_loop_bind_rx(&loop, 0, [](void*, const mbx_frame*) { frames++; }, nullptr));
+        ctrl_loop_set_rx_ready(&loop, 0, [](void*) { return takes_frames; });
         ASSERT_TRUE(ctrl_loop_open(&loop, 0, no_mac));
         fabric->trace_used = 0;
     }
@@ -260,6 +275,7 @@ TEST_F(BusTest, EachTickIsServedWhenItComes) {
     ASSERT_GE(served, 30u);
     EXPECT_EQ(centiseconds, served);
     EXPECT_EQ(bus_counts().timeouts, before.timeouts) << "a healthy run never ends a wait by its bound";
+    EXPECT_EQ(held_rests() + busy_rests(), 0u);
 }
 
 // The ring holds 16 records; while it is full the ticks are merged into one
@@ -271,7 +287,7 @@ TEST_F(BusTest, TicksMergedByAFullRingAreAllCounted) {
     const uint16_t served_from = fabric->box->evt_tail;
     sleep_once();  // all is served before the first wait
     const unsigned records = static_cast<uint16_t>(fabric->box->evt_tail - served_from) / 4u;
-    EXPECT_EQ(fabric->box->now_ms, 255u);
+    EXPECT_LT(fabric->box->now_ms, 260u) << "more than two rests behind a long absence";
     EXPECT_EQ(centiseconds, 25u);
     EXPECT_LT(records, 25u) << "no record with a COUNT above 1: the case was not made";
 }
@@ -357,6 +373,92 @@ TEST_F(BusDeathTest, AWaitWithoutAPassIsRefused) {
     expect_stop([] { mbx_hal_wait(); }, "wait: no bus_pass since the last wait");
     sleep_once();
     expect_stop([] { mbx_hal_wait(); }, "wait: no bus_pass since the last wait");
+}
+
+// ---- time for the threads below ----------------------------------------------
+
+constexpr uint32_t kRestUs = 500, kBusyMostUs = 8000, kServiceUs = 20000;
+
+// A module that is not ready leaves its frame in the ring, and the line stays high.
+TEST_F(BusTest, ARecordThatIsNotTakenDoesNotSpin) {
+    open_loop();
+    takes_frames = false;
+    receive();
+    const uint64_t began = fabric->linux_us;
+    turn(2000);
+    // At most three passes for a tick, and a rest in each other one
+    const uint32_t ticks = static_cast<uint32_t>((fabric->linux_us - began) / 1000 / kTickMs);
+    EXPECT_GE(ticks, 80u);
+    EXPECT_GE(held_rests(), 2000u - 3 * (ticks + 1));
+    EXPECT_LE(count(CALL_ARM, BLOCK_CHI, 0), ticks + 1) << "armed while the record held the line";
+    EXPECT_NEAR(centiseconds, ticks, 1) << "the ticks wait behind the frame";
+    EXPECT_EQ(frames, 0u);
+    takes_frames = true;
+    turn(2);
+    EXPECT_EQ(frames, 1u);
+}
+
+// A frame for each pass, for ever. The ring is never empty, the loop never waits.
+TEST_F(BusTest, ALoopWithoutAnEndOfWorkRests) {
+    constexpr uint32_t kPassUs = 300, kPasses = 5000;
+    open_loop();
+    const uint64_t began = fabric->linux_us;
+    uint64_t awake_since = began;
+    uint32_t slept = 0;
+    for (uint32_t i = 0; i < kPasses; ++i) {
+        mbx_model_set_rate(fabric->box, 0, 255, 1);  // new tokens: the fabric's own limit is not the subject
+        receive();
+        const uint64_t start = fabric->linux_us;
+        ASSERT_EQ(bus_pass(), BUS_GO);
+        if (fabric->linux_us != start) {
+            EXPECT_EQ(fabric->linux_us - start, kRestUs);
+            EXPECT_LT(start - awake_since, kBusyMostUs + kPassUs);
+            slept += kRestUs;
+            awake_since = fabric->linux_us;
+        }
+        fabric_model_advance_us(fabric, kPassUs);
+        ctrl_loop_step(&loop);
+    }
+    EXPECT_EQ(count(CALL_WAIT, BLOCK_CHI, 0), 0u) << "the case was not made";
+    EXPECT_EQ(frames, kPasses);
+    // More than the 5 % at which Linux itself stops a real-time thread, for 50 ms at once
+    EXPECT_GT(slept * 20.0, static_cast<double>(fabric->linux_us - began));
+}
+
+// The layer plans its service step of 20 ms as ten passes. With the rests it
+// keeps it while a pass takes no more than 1.85 ms: 10 * 1.85 + 3 * 0.5 = 20.
+TEST_F(BusTest, TenBusyPassesStayInTheServiceStep) {
+    for (uint32_t pass_us = 50; pass_us <= 1850; pass_us += 50) {
+        open_loop();
+        std::vector<uint64_t> starts;
+        for (int i = 0; i < 400; ++i) {
+            starts.push_back(fabric->linux_us);
+            ASSERT_EQ(bus_pass(), BUS_GO);
+            fabric_model_advance_us(fabric, pass_us);
+        }
+        for (size_t i = 10; i < starts.size(); ++i) {
+            ASSERT_LE(starts[i] - starts[i - 10], kServiceUs) << "passes of " << pass_us << " us, from pass " << i - 10;
+        }
+    }
+}
+
+// Ten seconds of ticks, a frame every 30 ms, and passes that take their time
+TEST_F(BusTest, ANormalRunNeverRests) {
+    open_loop();
+    fabric->on_ms = [](fabric_model* f) {
+        uint8_t frame[82] = {0x91, 0xE0, 0xF0, 0x01, 0x00, 0x00, 0x02, 0, 0, 0, 0, 1, 0x22, 0xF0, 0xFA, 0x02, 0x00, 56};
+        if (f->box->now_ms % 30 == 4) {
+            mbx_model_rx(f->box, frame, sizeof frame, 0);
+        }
+    };
+    while (fabric->box->now_ms < 10000) {
+        ASSERT_EQ(bus_pass(), BUS_GO);
+        fabric_model_advance_us(fabric, 700);
+        ctrl_loop_step(&loop);
+    }
+    EXPECT_GE(frames, 330u);
+    EXPECT_GE(centiseconds, 999u);
+    EXPECT_EQ(held_rests() + busy_rests(), 0u);
 }
 
 // ---- CHI_HOST_ALIVE and RST_EPOCH --------------------------------------------

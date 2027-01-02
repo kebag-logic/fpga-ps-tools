@@ -140,7 +140,7 @@ TEST_F(ProgramTest, RunsOnAnImageWithoutIdentityOnlyIfTold) {
     EXPECT_THAT(told.text, HasSubstr("real time: SCHED_FIFO priority 60, 1234 KiB of memory locked\n"));
     // 2 s of NOW_MS are 200 ticks of 10 ms; the last may just have woken the program
     EXPECT_THAT(told.text, ContainsRegex("\nGOOD: (199|200) centiseconds in 2000 ms, 1 attach.es., [0-9]+ passes, 200 interrupts, "
-                                         "0 time-outs\n$"));
+                                         "0 time-outs, rests: 0 held, 0 busy\n$"));
     EXPECT_EQ(fabric->chi[0x24 / 4], 0u) << "the interrupt is still enabled";
     EXPECT_EQ(fabric->box->tick_ctl, 0u) << "the tick still runs";
 
@@ -230,7 +230,7 @@ TEST_F(ProgramTest, AttachesAgainWhenTheDatapathWasReset) {
     // 30 ticks before the reset. The wait that began at 300 ms ends by its bound
     // at 312, and up to 1000 ms there is room for 68 or 69 more.
     EXPECT_THAT(told.text, ContainsRegex("\nGOOD: 9[89] centiseconds in 100[0-9] ms, 2 attach.es., [0-9]+ passes, "
-                                         "(98|99) interrupts, 1 time-outs\n$"));
+                                         "(98|99) interrupts, 1 time-outs, rests: 0 held, 0 busy\n$"));
     unsigned alive = 0, passes = 0;
     for (uint32_t i = 0; i < fabric->trace_used; ++i) {
         const trace_entry& t = fabric->trace[i];

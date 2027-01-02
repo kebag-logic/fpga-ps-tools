@@ -34,7 +34,7 @@ GROUPS = ('acmp', 'adp', 'maap', 'port')
 
 C_FLAGS = ('-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror')
 CXX_FLAGS = ('-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror')
-BACK_END = ('port.c', 'identity.c', 'bus.c', 'fresh.c', 'report.c')
+BACK_END = ('port.c', 'identity.c', 'rest.c', 'bus.c', 'fresh.c', 'report.c')
 LAYER = ('mbx/mbx.c', 'loop/ctrl_loop.c')
 APP = ('port/ctrl_pool.c', 'port/ctrl_debug.c', 'port/shlan_port.c', 'adp/adp_mbx.c', 'maap/maap_mbx.c',
        'maap/maap_csr.c', 'acmp/acmp_mbx.c', 'acmp/acmp_nvm.c', 'app/ctrl_app.c')
@@ -47,7 +47,7 @@ def wraps(names):
 
 
 BINARIES = {  # name: (the package's sources, the checkout's, link options, least number of tests)
-    'test_bus': (BACK_END, (*LAYER, MODEL), [], 41),
+    'test_bus': (BACK_END, (*LAYER, MODEL), [], 45),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
                      wraps('mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 14),
@@ -60,15 +60,15 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      '	hardware->wait_irq(BUS_WAIT_MOST_MS);\n	if (!hardware->arm())', 'test_bus', 'BusTest.EachTickIsServedWhenItComes'),
     ('it arms before serving', 'bus.c', '	counts.passes++;', '	counts.passes++; hardware->arm();', 'test_bus',
      'BusTest.OneCycleInItsOrder'),
-    ('it loses a record: a wake is slept over', 'bus.c', '	end = hardware->wait_irq(BUS_WAIT_MOST_MS);\n', '	end = hardware->wait_irq(BUS_WAIT_MOST_MS);\n	if (end == IRQ_CAME) hardware->wait_irq(12);\n',
+    ('it loses a record: a wake is slept over', 'bus.c', '	rest_wakes_up();\n', '	rest_wakes_up();\n	if (end == IRQ_CAME) hardware->wait_irq(12);\n',
      'test_bus', 'BusTest.ARecordBeforeArmingIsNotLost'),
-    ('stores may still be on their way when it arms', 'bus.c', '(void)hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS);', '',
+    ('stores may still be on their way when it arms', 'bus.c', 'hardware->load(BLOCK_CHI, CHI_REG_IRQ_STATUS)', '0',
      'test_bus', 'BusTest.OneCycleInItsOrder'),
     ('the wait has no bound', 'bus.c', 'wait_irq(BUS_WAIT_MOST_MS)', 'wait_irq(1000)', 'test_bus',
      'BusTest.AWakeThatNeverComesIsBounded'),
     ('the bound is shorter than the tick', 'bus.h', 'BUS_WAIT_MOST_MS 12u', 'BUS_WAIT_MOST_MS 9u', 'test_bus',
      'BusTest.EachTickIsServedWhenItComes'),
-    ('no look at the epoch after a wake', 'bus.c', 'passed = false;\n	look_at_epoch();', 'passed = false;', 'test_bus',
+    ('no look at the epoch after a wake', 'bus.c', 'served = false;\n	look_at_epoch();', 'served = false;', 'test_bus',
      'BusDeathTest.AMovedEpochInSleepIsTold'),
     ('no look at the epoch in a pass', 'bus.c', '{\n	look_at_epoch();\n	return', '{\n	return', 'test_bus',
      'BusTest.AMovedEpochBetweenBusyPassesIsTold'),
@@ -111,6 +111,14 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      'BusDeathTest.AMovedEpochInSleepIsTold'),
     ('a signal is not seen between resets', 'milan-bus.c', 'while (!told_to_end && ', 'while ((!told_to_end || bus_state() != BUS_GO) && ',
      'test_program', 'ProgramTest.ASignalEndsItBetweenResets'),
+    ('a record that is not taken spins', 'bus.c', 'if (line && !served)', 'if (0)', 'test_bus',
+     'BusTest.ARecordThatIsNotTakenDoesNotSpin'),
+    ('a loop without an end of work never rests', 'bus.c', 'if (rest_if_busy())', 'if (0)', 'test_bus',
+     'BusTest.ALoopWithoutAnEndOfWorkRests'),
+    ('too many rests for the service step', 'priorities.h', 'BUSY_MOST_US 8000u', 'BUSY_MOST_US 5000u', 'test_bus',
+     'BusTest.TenBusyPassesStayInTheServiceStep'),
+    ('a sleep in the wait does not count as one', 'rest.c', 'owed_us -= paid < owed_us ? paid : owed_us;', '(void)paid;',
+     'test_bus', 'BusTest.ANormalRunNeverRests'),
     ('a forgotten pass goes on', 'bus.c', 'if (!passed)', 'if (0)', 'test_bus', 'BusDeathTest.AWaitWithoutAPassIsRefused'),
     ('the interrupt is enabled before the mailbox is open', 'bus.c', 'CHI_REG_IRQ_ENABLE, 0);\n	interrupt_on',
      'CHI_REG_IRQ_ENABLE, 1);\n	interrupt_on', 'test_bus', 'BusTest.TheInterruptComesBehindTheMailbox'),

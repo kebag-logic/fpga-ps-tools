@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 import test_milan_bus as pc  # noqa: E402
 import test_ram_qemu as ram  # noqa: E402
 
-GOOD_RUN = r'\nGOOD: (99|100) centiseconds in 1000 ms, 1 attach\(es\), \d+ passes, 100 interrupts, 0 time-outs\n'
+GOOD_RUN = r'\nGOOD: (99|100) centiseconds in 1000 ms, 1 attach\(es\), \d+ passes, 100 interrupts, 0 time-outs, rests: 0 held, 0 busy\n'
 LATE_S = 0.5
 KILLED = r'\nkilled: signal 9, '
 
