@@ -1,0 +1,7 @@
+config BR2_PACKAGE_MILAN_WINDOW
+	bool "milan-window"
+	help
+	  Two programs on /dev/uio0. milan-window reads the fabric's
+	  register window and says whether it is right; it only reads.
+	  milan-irq turns the mailbox's tick on, serves interrupts and
+	  turns it off again. See README-FABRIC.md.

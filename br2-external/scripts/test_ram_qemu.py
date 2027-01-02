@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """Start the RAM target in QEMU with a card, an eMMC and a QSPI flash attached.
 
-usage: test_ram_qemu.py <images directory> <log directory> [no-fabric|window]
+usage: test_ram_qemu.py <images directory> <log directory> [no-fabric|by-hand|window]
 
 QEMU stands in for the debugger: it puts u-boot-spl.bin and u-boot.img into
 RAM and starts SPL in JTAG boot mode. Its built-in TFTP server stands in for
-the server on the bench. Two starts, both by default:
+the server on the bench. Three starts, all by default:
 
   no-fabric  with fabric=none: must reach a shell, without /dev/uio0
-  window     with the default fabric.bit: QEMU has no fabric to load, so the
-             start script must stop at the U-Boot prompt. The test then types
-             the script's last two steps itself: Linux must show the register
-             window as /dev/uio0, and a program that follows README-FABRIC.md
-             must get interrupt 61
+  by-hand    with the default fabric.bit: QEMU has no fabric to load, so the
+             start script must stop at the U-Boot prompt. Then the window is
+             enabled by hand: there is no record of a load, and milan-window and
+             milan-irq must refuse before the first read
+  window     the same failed load must leave the window disabled and no record.
+             Then the script's own load_fabric with "fpga loadb" taken out: it
+             must name closed level shifters, a reset and a wrong or throttled
+             FCLK0, each planted in QEMU's registers, and leave no record then
+             either. With the right registers, Linux must show the register
+             window as /dev/uio0 with the sum of the file, both programs must
+             accept all that and stop at the first wrong value, they must refuse
+             another device of that name, and a program that follows
+             README-FABRIC.md must get interrupt 61
 
 It proves that these starts, as typed here, leave card, eMMC and flash as they
 were (their hashes are compared at the end), and that Linux shows no disk. It
@@ -25,7 +33,9 @@ Not proven here:
     the test sets the addresses
   - the network in Linux: QEMU's PHY has another address than the board's
   - loading a fabric, the start script's own way on after a good load, and any
-    access to the registers
+    access to the registers. QEMU reads 0 from the empty window; the board hangs
+  - a load that fails half way: QEMU's U-Boot finds no FPGA at all
+  - an FCLK0 that stops, or level shifters that close, after Linux has started
   - the interrupt's way from the fabric to the ARM: the test raises the input
     of the ARM's interrupt controller itself
   - the second CPU, the debugger's own steps, and the PHY reset on MIO7
@@ -41,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 UBOOT_IMG_ADDR = 0x10000000  # CONFIG_SPL_LOAD_FIT_ADDRESS
 SERVED = ('boot.scr', 'zImage', 'zynq-myd-y7z020-ram.dtb', 'rootfs.cpio.gz')
@@ -52,6 +63,14 @@ STORES = (  # name, size in MiB, how QEMU attaches it, the controller it must en
     ('QSPI flash', 16, 'if=mtd,index=8', 'xlnx.ps7-qspi'),  # 0 to 7 are on the plain SPI ports
 )
 WINDOW = (('csr', 0x90000000, 0x10000), ('mbx', 0x90100000, 0x8000), ('chi', 0x90120000, 0x1000))
+FABRIC = b'not a fabric image'
+NODE = '/axi/milan-chi@90000000'
+BOOT_CMD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../board/myd-y7z020/ram/boot.cmd')
+LOADB = 'fpga loadb 0 ${fabric_addr_r} ${filesize}'
+READY = (('0xf8000900', 0xf), ('0xf8000240', 0), ('0xf8000170', 0x200500), ('0xf8000174', 0), ('0xf8000178', 0))
+UNREADY = (('level shifters closed', '0xf8000900', 0xa), ('a reset towards the fabric', '0xf8000240', 1),
+           ('FCLK0 at another rate', '0xf8000170', 0x101800), ('FCLK0 throttled', '0xf8000174', 1),
+           ('FCLK0 counted out', '0xf8000178', 1))
 UBOOT_PROMPT = r'Borek> '
 SHELL_PROMPT = r'# '
 
@@ -82,7 +101,8 @@ class Board:
         os.makedirs(tftp)
         for name in SERVED:
             shutil.copy(os.path.join(images, name), tftp)
-        open(os.path.join(tftp, 'fabric.bit'), 'wb').write(b'not a fabric image')
+        with open(os.path.join(tftp, 'fabric.bit'), 'wb') as file:
+            file.write(FABRIC)
         spl = os.path.join(images, 'u-boot-spl.bin')
         uboot = os.path.join(images, 'u-boot.img')
         self.stores = {}
@@ -209,10 +229,13 @@ def no_fabric_start(board, check):
     node = '/proc/device-tree/axi/milan-chi@90000000/status'
     check('register window is there and disabled', (board.run(f'cat {node}; echo') or '').startswith('disabled'))
     check('no /dev/uio0', board.run('ls /dev | grep uio; true') == '')
+    told = board.run('milan-window; test $? = 2') or ''
+    check('milan-window finds no window and reads nothing', told.startswith('NO WINDOW: ') and 'read ' not in told)
+    check('milan-irq neither', (board.run('milan-irq -n 2; test $? = 2') or '').startswith('NO WINDOW: '))
 
 
-def window_start(board, check):
-    """A fabric that does not load stops the script; the window by hand."""
+def failed_load(board, check):
+    """A fabric that does not load stops the script."""
     check('U-Boot stops at its prompt', board.stop_uboot())
     board.type('boot')
     check('U-Boot fetches the start script', board.expect(r'MYD-Y7Z020 from RAM', 30))
@@ -220,7 +243,25 @@ def window_start(board, check):
     check('stops when the fabric does not load', "Command 'loadb' failed" in end and 'RAM start failed' in end)
     check('fabric image was fetched last', end.rfind("Filename 'fabric.bit'") > end.rfind("Filename 'rootfs.cpio.gz'") > 0)
     check('U-Boot prompt', board.expect(UBOOT_PROMPT, 10))
+
+
+def by_hand_start(board, check):
+    """The window enabled by hand after a load that failed: no record, so nothing is read."""
+    failed_load(board, check)
     board.type('run enable_window && run start_linux')
+    login(board, check)
+    check('/dev/uio0', board.run('test -c /dev/uio0') is not None)
+    check('no record of a load', board.run(f'ls /proc/device-tree{NODE} | grep fabric; true') == '')
+    for program in ('milan-window', 'milan-irq -n 2', 'milan-irq -c'):
+        told = board.run(f'{program}; test $? = 1') or ''
+        check(f'{program} refuses before the first read', 'STOP: the window has no record of a loaded fabric' in told and '\nread ' not in told)
+
+
+def window_start(board, check):
+    """Everything behind the load, then Linux with the window."""
+    failed_load(board, check)
+    behind_the_load(board, check)
+    board.type('run try_load && run start_linux')
     login(board, check)
     check('/dev/uio0', board.run('test -c /dev/uio0') is not None)
     for number, (name, address, size) in enumerate(WINDOW):
@@ -231,7 +272,52 @@ def window_start(board, check):
     check('no fourth map', board.run('! test -e /sys/class/uio/uio0/maps/map3') is not None)
     line = board.run('grep milan-chi /proc/interrupts') or ''
     check('interrupt 61, level', re.search(r'\b61 Level\b', line))
+    told = board.run('milan-window; test $? = 1') or ''
+    check('milan-window accepts the maps and the record', '\nread chi+0x000 CHI_ID 0x' in told)
+    check('milan-window names the wrong value', told.endswith('STOP: CHI_ID is 0x00000000, not 0x43480200'))
+    told = board.run('milan-irq -n 2; test $? = 1') or ''
+    check('milan-irq stops there too, before its first write',
+          told.endswith('STOP: CHI_ID is 0x00000000, not 0x43480200') and 'W1' not in told)
+    check('opening and mapping it took no interrupt', board.run('cat /sys/class/uio/uio0/event') == '0')
+    record = (board.run(f'cd /proc/device-tree{NODE} && cat fabric-crc32 fabric-size | hexdump -ve \'1/1 "%02x"\'; echo; cd') or '').split('\n')[-1]
+    check('the record is the crc32 and size of the file', record == f'{zlib.crc32(FABRIC):08x}{len(FABRIC):08x}')
+    board.run('mv /dev/uio0 /dev/right; mknod /dev/uio0 c 1 5')
+    for program in ('milan-window', 'milan-irq -n 2'):
+        told = board.run(f'{program}; test $? = 1') or ''
+        check(f'{program} refuses another device of that name', told.endswith('STOP: /dev/uio0 is not the device that was checked'))
+    board.run('rm /dev/uio0; mv /dev/right /dev/uio0')
     interrupts(board, check)
+
+
+def behind_the_load(board, check):
+    """What a load with an error leaves, then each thing that the check behind a load must see."""
+    def ask(line):
+        board.type(line)
+        return board.expect(r'\n' + UBOOT_PROMPT, 30) or ''
+
+    def forgotten():
+        node = ask(f'fdt addr ${{fdt_addr_r}} && fdt print {NODE}')
+        return 'status = "disabled"' in node and 'fabric-' not in node and '"sum0" not defined' in ask('printenv sum0')
+    told = ask('run load_fabric && echo WINDOW ENABLED')
+    check('a load with an error enables nothing', "Command 'loadb' failed" in told and '\nWINDOW ENABLED' not in told)
+    check('and leaves the window disabled, and no record', forgotten())
+    with open(BOOT_CMD) as file:
+        load = re.search(r"^setenv load_fabric '(.*)'$", file.read(), re.M)[1]
+    check('the load is one command in load_fabric', load.count(LOADB) == 1)
+    ask(f"setenv try_load '{load.replace(LOADB, 'true')}'")
+    ask('mw.l 0xf8000008 0xdf0d')  # QEMU's registers, to plant values
+    for address, value in READY:
+        ask(f'mw.l {address} {value:#x}')
+    told = ask('run try_load && echo WINDOW ENABLED')
+    node = ask(f'fdt addr ${{fdt_addr_r}} && fdt print {NODE}')
+    check('with the right registers the window is enabled, with its record',
+          '\nWINDOW ENABLED' in told and 'status = "okay"' in node and 'fabric-crc32' in node and 'fabric-size' in node)
+    for what, address, value in UNREADY:
+        ask(f'mw.l {address} {value:#x}')
+        told = ask('run try_load && echo WINDOW ENABLED')
+        check(f'the check behind a load stops, and the record is gone: {what}',
+              '\nFabric not ready' in told and '\nWINDOW ENABLED' not in told and forgotten())
+        ask(f'mw.l {address} {dict(READY)[address]:#x}')
 
 
 def interrupts(board, check):
@@ -253,7 +339,7 @@ def interrupts(board, check):
     check('the next interrupt comes', board.run(wait) == '4')
 
 
-STARTS = {'no-fabric': no_fabric_start, 'window': window_start}
+STARTS = {'no-fabric': no_fabric_start, 'by-hand': by_hand_start, 'window': window_start}
 
 
 def main(images, logs, names):
