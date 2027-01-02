@@ -58,6 +58,7 @@ protected:
     }
     void TearDown() override {
         bench::stop();
+        disk::hook = nullptr;
     }
     int program(std::uint32_t address, std::uint32_t bytes) { return bench::port().program(nullptr, address, page, bytes); }
     int erase(std::uint32_t address) { return bench::port().erase(nullptr, address); }
@@ -70,7 +71,17 @@ protected:
     std::uint8_t page[512];
 };
 
-// Holds the worker in a call of kind `op` until let_go.
+// What the worker must do soon. A fault can keep it from ever doing it.
+bool comes(const std::function<bool()>& what) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        sched_yield();
+    }
+    return true;
+}
+
+// Holds the worker in a call of kind `op` until let_go, or its own end.
 class Hold {
 public:
     explicit Hold(Op op, int error = 0) {
@@ -82,6 +93,10 @@ public:
             bench::worker_held = false;
             return error;
         };
+    }
+    ~Hold() {
+        let_go();
+        disk::hook = nullptr;
     }
     void let_go() {
         {
@@ -101,7 +116,7 @@ private:
 TEST_F(PortTest, BusyUntilTheSyncHasEnded) {
     Hold sync(Op::Sync);
     ASSERT_EQ(program(kSlotB + kLastPage, kLastBytes), 0);
-    while (!bench::worker_held) sched_yield();
+    ASSERT_TRUE(comes([] { return bench::worker_held.load(); })) << "the worker never made the call";
     EXPECT_EQ(busy(), 1);
     EXPECT_EQ(saved_state_counts().syncs, 0u);
     disk::advance_us(1234567);
@@ -131,7 +146,7 @@ TEST_F(PortTest, OneSyncBehindTheLastPageOfASlot) {
 TEST_F(PortTest, NothingIsTakenWhileAJobRuns) {
     Hold write(Op::Write);
     ASSERT_EQ(program(kSlotB, 256), 0);
-    while (!bench::worker_held) sched_yield();
+    ASSERT_TRUE(comes([] { return bench::worker_held.load(); })) << "the worker never made the call";
     const std::vector<std::uint8_t> first(page, page + 256);
     for (std::uint8_t& byte : page) byte ^= 0x55;
     EXPECT_NE(program(kSlotB, 256), 0);
@@ -262,15 +277,16 @@ TEST_F(PortTest, TheThreadHasNoPriorityAndTakesNoSignal) {
 
 // The end of the program does not leave a write half done.
 TEST_F(PortTest, CloseWaitsForTheJob) {
-    std::atomic<bool> in_sync = false;
-    disk::hook = [&in_sync](const Call& call) {
+    static std::atomic<bool> in_sync;
+    in_sync = false;
+    disk::hook = [](const Call& call) {
         if (call.op != Op::Sync) return 0;
         in_sync = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         return 0;
     };
     ASSERT_EQ(program(kSlotB + kLastPage, kLastBytes), 0);
-    while (!in_sync) sched_yield();
+    ASSERT_TRUE(comes([] { return in_sync.load(); })) << "the worker never synced";
     bench::stop();
     EXPECT_TRUE(disk::dirty(bench::kName).empty());
 }
