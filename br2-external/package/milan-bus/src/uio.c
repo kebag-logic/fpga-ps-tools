@@ -138,7 +138,7 @@ static const char *check_map(unsigned number)
 }
 
 // U-Boot's start script writes the sum and the size of the file into the node
-// when it enables it. It is the script's word, not the fabric's.
+// behind a load that went well. It is the script's word, not the fabric's.
 static const char *check_load_record(void)
 {
 	static const char *const cells[] = { "fabric-crc32", "fabric-size" };

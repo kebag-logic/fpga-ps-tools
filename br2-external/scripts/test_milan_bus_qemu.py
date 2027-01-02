@@ -141,7 +141,7 @@ def main():
             board.type('boot')
             board.expect(r'RAM start failed', 60)
             board.expect(ram.UBOOT_PROMPT, 10)
-            board.type('run enable_window && run start_linux')
+            board.type('run fabric_sum && run record_fabric && run enable_window && run start_linux')
             ram.login(board, check)
             check('both programs are there', send(board, program, '/tmp/qemu_program') and
                   send(board, options.program, '/tmp/milan-bus'))
