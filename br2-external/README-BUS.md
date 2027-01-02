@@ -208,8 +208,11 @@ have it, and each says so in its first lines: all in `package/milan-bus/src` and
 `scripts/milan-bus`, and `test_milan_bus.py`, `test_milan_bus_qemu.py` and
 `test_saved_state.py` in `scripts`.
 
-The saved state includes one header of milan-fpga that is under GPL-2.0 or MIT, at
-the user's choice, `nvm_flash.h`. It is taken under MIT.
+The saved state also uses files of milan-fpga's `sw/firmware/ctrl_nvm`, which are under
+GPL-2.0 or MIT at the user's choice and taken under MIT. Included: `nvm_flash.h`,
+`nvm_klj2.h`, `nvm_store.h`, `nvm_shape.h`, `nvm_layout3.h`, `nvm_state.h`. Linked
+once the program has the store: `nvm_klj2.c`, `nvm_store.c`. milan-fpga has no MIT text
+yet (its issue #1441), so the package brings `package/milan-bus/LICENSE-MIT`.
 
 For a newer commit: change both numbers and the hashes, then run the tests. They
 refuse a checkout that is not that commit or has changes.
