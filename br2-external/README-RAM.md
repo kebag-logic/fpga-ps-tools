@@ -141,6 +141,7 @@ br2-external/scripts/check-ram-target.sh $out
 br2-external/scripts/test_ram_qemu.py $out/images <log dir>
 br2-external/scripts/test_milan_window.py
 br2-external/scripts/test_milan_irq.py
+br2-external/scripts/test_milan_irq_qemu.py $out <log dir>
 ```
 
 The first looks at the build: drivers, commands, device tree and start script
@@ -151,9 +152,10 @@ notice it.
 
 The second starts the images in QEMU with a card, an eMMC and a flash attached,
 and compares their content afterwards. One start is without a fabric. In the
-other the fabric does not load, because QEMU has none; the test then types the
-script's last two steps itself and follows README-FABRIC.md up to two
-interrupts.
+other two the fabric does not load, because QEMU has none. In one of them the
+window is then enabled by hand, and both programs must refuse. In the last one the
+test runs the script's `load_fabric` without the load itself, and follows
+README-FABRIC.md up to two interrupts.
 
 The third needs no build. It tries `milan-window` on the PC against files, one
 planted fault at a time.
@@ -161,8 +163,13 @@ planted fault at a time.
 The fourth needs none either. It runs `milan-irq` against a model of the event
 ring, the tick and the interrupt (`scripts/milan_irq_model.c`), with planted
 faults, and stops it at every store, load and system call: each time the sources
-must be off and the ring empty afterwards. Given the folders of the bus layer's
-sources in milan-fpga, it uses that layer's own mailbox model instead.
+must be off and the ring empty afterwards. It can use the mailbox model of the
+milan-fpga repository instead. Then give it three folders of that repository, with
+its submodules: `sw/firmware/ctrl/host`, `sw/firmware/ctrl/mbx` and
+`third_party/tsn-c-stack/include`.
+
+The fifth takes the build's compiler and images. `milan-irq` and the same model run
+on the ARM in QEMU, and the interrupt goes through Linux's own code.
 
 Not proven by QEMU: DHCP, the network in Linux, a fabric and its load, the
 script's own way on after a good load, an access to the registers, the

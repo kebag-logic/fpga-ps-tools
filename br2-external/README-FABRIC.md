@@ -20,9 +20,10 @@ milan-irq -n 100    # only after another GOOD, about 2 s
 ```
 
 The last line says `GOOD`, `STOP` with the reason, or `NO WINDOW`; the exit code
-is 0, 1 or 2. **No last line at all means that the ARM hangs: only a power cycle
-helps.** So use them only on a board that may hang. Keep kernel messages off the
-console meanwhile (`dmesg -n 1`), or they come between the lines.
+is 0, 1 or 2. Code 3 means that no output was possible, 64 wrong options.
+**No last line at all means that the ARM hangs: only a power cycle helps.** So
+use them only on a board that may hang. Keep kernel messages off the console
+meanwhile (`dmesg -n 1`), or they come between the lines.
 
 The hardware's side of the same agreement is `docs/design/ZYNQ_ARM_HOST.md` in the
 milan-fpga repository; it fixes the addresses, the interrupt and the clock.
@@ -43,8 +44,9 @@ The device tree has one node for it, `milan-chi@90000000`, compatible
 Map number N with `mmap` at offset N x 4096.
 
 The node also carries `fabric-crc32` and `fabric-size`: crc32 and length of the
-file that U-Boot loaded. The start script writes them in the line that enables
-the node.
+file that U-Boot loaded. `load_fabric` in the start script writes this record
+after the load and the check behind it have gone well, and takes it away when
+anything fails. Both programs refuse a window without it.
 
 This takes `CONFIG_UIO`, `CONFIG_UIO_PDRV_GENIRQ` and, on the kernel command
 line, `uio_pdrv_genirq.of_id=kebag-logic,milan-chi`.
@@ -115,31 +117,36 @@ every 10 ms. The tick stays inside the fabric.
 
 These are all its writes, in this order:
 
-| Write | Value | For |
-| --- | --- | --- |
-| `/dev/uio0` | 1 | switch interrupt 61 on; then 100 ms in which none may come |
-| `EVT_TAIL` (`mbx` `0x064`) | `EVT_HEAD`, just read | empty the ring, until nothing comes any more |
-| `IRQ_ENABLE` (`mbx` `0x00c`) | `0x100` | events only |
-| `CHI_IRQ_ENABLE` (`chi` `0x024`) | 1 | the mailbox only |
-| `TICK_CTL` (`mbx` `0x018`) | 1 | the tick on |
-| `EVT_TAIL`, then `/dev/uio0` | `EVT_HEAD`, 1 | after each interrupt: served, on again |
-| `TICK_CTL`, `CHI_IRQ_ENABLE`, `IRQ_ENABLE` | 0 | the way back |
-| `EVT_TAIL` | `EVT_HEAD` | the ring is emptied once more |
-| `/dev/uio0` | 1 | 61 on for a last second, in which none may come |
+| Name in the output | Write | Value | For |
+| --- | --- | --- | --- |
+| W1 | `/dev/uio0` | 1 | switch interrupt 61 on; then 100 ms in which none may come |
+| W2 | `EVT_TAIL` (`mbx` `0x064`) | `EVT_HEAD`, just read | empty the ring, until nothing comes any more |
+| W3 | `IRQ_ENABLE` (`mbx` `0x00c`) | `0x100` | events only |
+| W4 | `CHI_IRQ_ENABLE` (`chi` `0x024`) | 1 | the mailbox only |
+| W5 | `TICK_CTL` (`mbx` `0x018`) | 1 | the tick on |
+| W6 | `EVT_TAIL` | `EVT_HEAD`, just read | after each interrupt: served |
+| W7 | `/dev/uio0` | 1 | after W6: 61 on again. Once more after W11, for a last second in which none may come |
+| W8 | `TICK_CTL` | 0 | the way back: the tick off |
+| W9 | `CHI_IRQ_ENABLE` | 0 | the way back |
+| W10 | `IRQ_ENABLE` | 0 | the way back |
+| W11 | `EVT_TAIL` | `EVT_HEAD`, just read | the ring is emptied once more |
 
 - Each write to the fabric goes through `put()`, which has the list of them. Any
   other address or value ends the program before the write. `CHI_RELOAD` is not
   in the list.
 - The way back runs after every end: good, stop, time-out, bus error and every
-  signal but SIGKILL.
+  signal that ends a program, but SIGKILL.
 - After a SIGKILL the sources stay on and the line stays high. The kernel takes
   interrupt 61 once more at most and leaves it switched off, so there is no
-  storm. That follows from `uio_pdrv_genirq.c` and was seen in QEMU, not on a
-  board. `milan-irq -c` then does the way back alone. Another run refuses to start
-  before that.
+  storm. That follows from `uio_pdrv_genirq.c`, and
+  `scripts/test_milan_irq_qemu.py` shows it in QEMU; no board has. `milan-irq -c`
+  then does the way back alone. Another run refuses to start before that.
 - The datapath adds records of its own at any time (`AVB_INFO_CHANGED`,
   `COUNTERS_CHANGED`). They are served and counted apart. Any other record
   during the run is a `STOP`.
+- Each tick must have a record of its own. When the program is away for 150 ms or
+  more, the ring is full and ticks wait; they come later as one record with their
+  number. That is a `STOP`.
 - It compares its own count with the device's and with `/proc/interrupts`, and
   the ticks with `NOW_MS`. `LOOK` marks the delay from a tick to the program, in
   steps of 1 ms. It is shown and not judged.
@@ -158,6 +165,7 @@ nothing on the way has a time-out.
   `/dev/uio0`.
 - Behind the load the script checks that the level shifters are open, that no
   reset goes to the fabric, and that FCLK0 is at 100 MHz and not throttled.
+  100 MHz holds with the IO PLL as `ps7_init` sets it; the PLL is not read.
   Open level shifters alone say nothing: SPL opens them before any load.
 - The script cannot tell what it loaded. Any complete file for the XC7Z020
   enables the window, also one without the bus port, and then the first access
@@ -173,10 +181,11 @@ What a wrong start does:
 | Start | Result | Why | Shown in QEMU |
 | --- | --- | --- | --- |
 | no fabric file | no `/dev/uio0`, `NO WINDOW`, nothing read | the node stays `disabled` (`ram/dts/xilinx/zynq-myd-y7z020-ram.dts`) | yes |
-| a load that fails | stops at the U-Boot prompt, no Linux | `load_fabric` in `ram/boot.cmd`: the node is enabled only after `fpga loadb` without an error; U-Boot reports one unless the chip says that it is configured (`zynq_load` in `drivers/fpga/zynqpl.c`) | only with an error at once; not a load that fails half way |
+| a load that fails | stops at the U-Boot prompt, no Linux | `load_fabric` in `ram/boot.cmd`: the node gets its record and is enabled only after `fpga loadb` without an error; U-Boot reports one unless the chip says that it is configured (`zynq_load` in `drivers/fpga/zynqpl.c`) | only with an error at once; not a load that fails half way |
 | FCLK0 off or at another rate after the load | the same | `fabric_ready` in `ram/boot.cmd` | yes, with planted register values |
 | level shifters closed or a reset left on | the same | the same | yes, the same way |
-| node enabled by hand, without the record | `milan-window` says `STOP` before the first read | `cell()` in `window.h` | no, in the test on a PC |
+| node enabled by hand (`run enable_window`), also after a load that failed | both programs say `STOP` before the first read | no record: `cell()` in `window.h` | yes |
+| the record written by hand as well | **an access may hang the ARM** | nobody can see that from Linux | no |
 | FCLK0 off or level shifters closed after Linux has started | **an access hangs the ARM** | no program can see it before. Nothing in this image does it: FCLK0 stays claimed, and Linux has no driver that loads a fabric | no |
 
 ## Clock and pins that Linux must leave alone
@@ -218,13 +227,26 @@ Then `milan-irq` on the same Linux, half an hour after its start. Both runs were
 | `BUS_ERR` of both blocks, `RST_EPOCH`, `MAC_STATUS` | as before | as before |
 | delay from a tick to the program, largest | not measured: it prints between | below 1 ms |
 
-The board ran `milan-irq` in the version before one change (sha256
-`8d90e3b316bd883ed8c700bdb7a62d87016c213171bfb78ccc28cf6935f5a8fb`). That version
-read the time before it read where the ring ends, so a tick between the two reads
-could end a good run with `STOP: tick at ... ms, but the program woke at ... ms`.
-It did not happen in these runs. The order is turned round now, and a test on the
-PC shows the false `STOP` with the old order. The version in this repository has
-not run on a board.
+**The programs have changed since then, and the present ones have not run on a
+board.** The board ran these:
+
+| Program | sha256 |
+| --- | --- |
+| `milan-window` | `76ec52a0d83bd9944df1540394eb049f77c8b2c841f98191b9ab6fd03cadcbfa` |
+| `milan-irq` | `8d90e3b316bd883ed8c700bdb7a62d87016c213171bfb78ccc28cf6935f5a8fb` |
+
+What has changed in `milan-irq` that could make a verdict wrong:
+
+- It read the time before it read where the ring ends. A tick between the two
+  reads could end a good run with `STOP: tick at ... ms, but the program woke at
+  ... ms`. That did not come.
+- It said `GOOD` also when a full ring had put several ticks into one record. The
+  runs above are not touched by that: the tool on the bench compared the records
+  with the ticks, 2 with 2 and 100 with 100.
+- Signals 32 to 64 ended it without the way back. None was sent.
+
+The writes and their order are the same as then. `milan-window` reads the same
+registers in the same order; its checks are shared with `milan-irq` now.
 
 So interrupt 61 comes from the fabric to a program, is served, and comes again
 after the program has switched it on. The link and gPTP at the other end of the
@@ -235,11 +257,12 @@ count on.
 In QEMU: the node, the three maps, that both programs accept them and stop at
 the first value (QEMU reads 0 there), and that a program with the steps of "The
 interrupt" gets interrupt 61, also when it was raised before the program
-started. The test raises the input of the interrupt controller itself: QEMU has
-no fabric.
+started. `milan-irq` runs there too, with a model of the fabric beside it, against
+Linux's own interrupt code. The tests raise the input of the interrupt controller
+themselves: QEMU has no fabric.
 
-On a PC, against a model: `milan-irq` as a whole, with planted faults, and its
-way back from every place.
+On a PC, against the same model: `milan-irq` as a whole, with planted faults, and
+its way back from every place and after every signal.
 
 Not proven on a board yet:
 
