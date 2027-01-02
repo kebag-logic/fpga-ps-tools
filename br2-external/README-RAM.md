@@ -130,7 +130,7 @@ image restarts after 5 seconds instead, which would clear the fabric.
 ## The register window
 
 After a load the fabric's registers appear as `/dev/uio0`, and `milan-window`
-says whether they are right.
+says whether they are right. `milan-irq` takes the first interrupts from it.
 [README-FABRIC.md](README-FABRIC.md) says how to use them, and what Linux must
 leave alone.
 
@@ -140,6 +140,7 @@ leave alone.
 br2-external/scripts/check-ram-target.sh $out
 br2-external/scripts/test_ram_qemu.py $out/images <log dir>
 br2-external/scripts/test_milan_window.py
+br2-external/scripts/test_milan_irq.py
 ```
 
 The first looks at the build: drivers, commands, device tree and start script
@@ -156,6 +157,12 @@ interrupts.
 
 The third needs no build. It tries `milan-window` on the PC against files, one
 planted fault at a time.
+
+The fourth needs none either. It runs `milan-irq` against a model of the event
+ring, the tick and the interrupt (`scripts/milan_irq_model.c`), with planted
+faults, and stops it at every store, load and system call: each time the sources
+must be off and the ring empty afterwards. Given the folders of the bus layer's
+sources in milan-fpga, it uses that layer's own mailbox model instead.
 
 Not proven by QEMU: DHCP, the network in Linux, a fabric and its load, the
 script's own way on after a good load, an access to the registers, the

@@ -224,6 +224,7 @@ def no_fabric_start(board, check):
     check('no /dev/uio0', board.run('ls /dev | grep uio; true') == '')
     told = board.run('milan-window; test $? = 2') or ''
     check('milan-window finds no window and reads nothing', told.startswith('NO WINDOW: ') and 'read ' not in told)
+    check('milan-irq neither', (board.run('milan-irq -n 2; test $? = 2') or '').startswith('NO WINDOW: '))
 
 
 def window_start(board, check):
@@ -250,6 +251,9 @@ def window_start(board, check):
     told = board.run('milan-window; test $? = 1') or ''
     check('milan-window accepts the maps and the record', '\nread chi+0x000 CHI_ID 0x' in told)
     check('milan-window names the wrong value', told.endswith('STOP: CHI_ID is 0x00000000, not 0x43480200'))
+    told = board.run('milan-irq -n 2; test $? = 1') or ''
+    check('milan-irq stops there too, before its first write',
+          told.endswith('STOP: CHI_ID is 0x00000000, not 0x43480200') and 'W1' not in told)
     check('opening and mapping it took no interrupt', board.run('cat /sys/class/uio/uio0/event') == '0')
     record = (board.run(f'cd /proc/device-tree{NODE} && cat fabric-crc32 fabric-size | hexdump -ve \'1/1 "%02x"\'; echo; cd') or '').split('\n')[-1]
     check('the record is the crc32 and size of the file', record == f'{zlib.crc32(FABRIC):08x}{len(FABRIC):08x}')

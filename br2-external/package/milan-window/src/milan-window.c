@@ -16,31 +16,7 @@
  * before Linux shows the window exactly as it must be, with the record that
  * the start script leaves after a complete load.
  */
-#include <errno.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <stdarg.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/sysmacros.h>
-#include <termios.h>
-#include <time.h>
-#include <unistd.h>
-
-enum { CSR, MBX, CHI, MAPS };
-
-static const struct {
-	const char *name;
-	unsigned long address, size;
-} maps[MAPS] = {
-	[CSR] = { "csr", 0x90000000, 0x10000 },
-	[MBX] = { "mbx", 0x90100000, 0x8000 },
-	[CHI] = { "chi", 0x90120000, 0x1000 },
-};
+#include "window.h"
 
 /* FIXED: this value. SAME: any value, but always the same one. SHOWN: may
  * change, the changes are counted. CLOCK: counts milliseconds. */
@@ -65,24 +41,10 @@ static const struct {
 };
 #define REGS (sizeof(regs) / sizeof(regs[0]))
 
-static const char *root = "";
 static const volatile uint8_t *window[MAPS];
 static uint32_t last[REGS];
 static unsigned long changes, reads;
 static const char *volatile reading = "nothing";
-
-static void end(int code, const char *word, const char *format, ...)
-{
-	va_list list;
-
-	printf("%s: ", word);
-	va_start(list, format);
-	vprintf(format, list);
-	va_end(list);
-	printf("\n");
-	exit(code);
-}
-#define stop(...) end(1, "STOP", __VA_ARGS__)
 
 /* A bus error comes as a signal. What the last output says counts, so it is
  * written directly. */
@@ -97,88 +59,6 @@ static void bus_error(int number)
 	    write(STDOUT_FILENO, "\n", 1) < 0)
 		_exit(3);
 	_exit(1);
-}
-
-/* The bytes of a small file under the device's folder, or -1 */
-static int get(char *to, size_t size, const char *format, ...)
-{
-	char path[512];
-	va_list list;
-	size_t used = snprintf(path, sizeof(path), "%s/sys/class/uio/uio0/", root);
-	ssize_t got;
-	int file;
-
-	va_start(list, format);
-	used += vsnprintf(path + used, used < sizeof(path) ? sizeof(path) - used : 0, format, list);
-	va_end(list);
-	if (used >= sizeof(path))
-		return -1;
-	file = open(path, O_RDONLY | O_CLOEXEC);
-	if (file < 0)
-		return -1;
-	got = read(file, to, size - 1);
-	close(file);
-	if (got < 0)
-		return -1;
-	to[got] = 0;
-	to[strcspn(to, "\n")] = 0;
-	return got;
-}
-
-static unsigned long number(const char *format, int map)
-{
-	char text[64], name[64], *rest;
-	unsigned long value;
-
-	snprintf(name, sizeof(name), format, map);
-	if (get(text, sizeof(text), "%s", name) < 1)
-		stop("%s is missing or empty", name);
-	errno = 0;
-	value = strtoul(text, &rest, 0);
-	if (errno || rest == text || *rest)
-		stop("%s is no number: '%s'", name, text);
-	return value;
-}
-
-static uint32_t cell(const char *name)
-{
-	char text[8];
-
-	if (get(text, sizeof(text), "device/of_node/%s", name) != 4)
-		stop("the window has no record of a loaded fabric (%s): enabled by hand?", name);
-	return (uint32_t)(uint8_t)text[0] << 24 | (uint8_t)text[1] << 16 |
-	       (uint8_t)text[2] << 8 | (uint8_t)text[3];
-}
-
-static void check_maps(void)
-{
-	char text[64];
-	unsigned long value;
-
-	if (get(text, sizeof(text), "name") < 1)
-		end(2, "NO WINDOW", "Linux has no /dev/uio0: no complete fabric load at this start. Nothing was read");
-	if (strncmp(text, "milan-chi", 9))
-		stop("uio0 is '%s', not the fabric's window", text);
-	if (get(text, sizeof(text), "device/of_node/status") < 1 || strcmp(text, "okay"))
-		stop("the window's node is not 'okay'");
-	for (int i = 0; i < MAPS; i++) {
-		if (get(text, sizeof(text), "maps/map%d/name", i) < 1)
-			stop("map%d is missing", i);
-		if (strcmp(text, maps[i].name))
-			stop("map%d has the name '%s', not '%s'", i, text, maps[i].name);
-		value = number("maps/map%d/addr", i);
-		if (value != maps[i].address)
-			stop("map%d has the address %#lx, not %#lx", i, value, maps[i].address);
-		value = number("maps/map%d/size", i);
-		if (value != maps[i].size)
-			stop("map%d has the size %#lx, not %#lx", i, value, maps[i].size);
-		value = number("maps/map%d/offset", i);
-		if (value)
-			stop("map%d begins at offset %#lx, not 0", i, value);
-		printf("map%d %s %#lx %#lx\n", i, maps[i].name, maps[i].address, maps[i].size);
-	}
-	if (get(text, sizeof(text), "maps/map%d/name", MAPS) >= 0)
-		stop("there are more than %d maps", MAPS);
 }
 
 static void open_window(void)
