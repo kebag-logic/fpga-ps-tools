@@ -515,6 +515,16 @@ TEST_F(BusTest, AFrameTakenOrSentCountsAsServed) {
     }
 }
 
+// At 115200 baud a line of the log takes some 2 ms, and the attach writes 17.
+TEST_F(BusTest, ASlowConsoleAtTheStartCostsNoRest) {
+    fabric->on_call = [](fabric_model* f) { f->linux_us += 2500; };
+    attach();
+    fabric->on_call = nullptr;
+    open_attached();
+    turn(300);
+    EXPECT_EQ(held_rests() + busy_rests(), 0u);
+}
+
 // Ten seconds of ticks, a frame every 30 ms, and passes that take their time
 TEST_F(BusTest, ANormalRunNeverRests) {
     open_loop();

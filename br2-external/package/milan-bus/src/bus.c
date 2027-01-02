@@ -25,6 +25,7 @@ static uint32_t alive;
 static bool interrupt_on;	// since this attach
 static bool passed;		// bus_pass was called since the last wait
 static bool served;		// a record was taken or sent since the last wait
+static bool rests_counted;	// since the first pass: the log before it waits for a slow console
 static struct bus_counts counts;
 
 static void look_at_epoch(void)
@@ -64,7 +65,7 @@ const char *bus_attach(const struct port *port, const struct image_identity *wan
 
 	hardware = port;
 	image = *wanted;
-	rest_begin(port);
+	rests_counted = false;
 	why = attach(true);
 	if (!why)
 		report("attached, RST_EPOCH %" PRIu32, epoch);
@@ -88,8 +89,11 @@ enum bus_state bus_pass(void)
 {
 	if (state == DETACHED)
 		need_attached("service pass");
-	if (rest_if_busy())
+	if (!rests_counted)
+		rest_begin(hardware);
+	else if (rest_if_busy())
 		counts.busy_rests++;
+	rests_counted = true;
 	if (bus_state() == BUS_ATTACH_AGAIN)
 		return BUS_ATTACH_AGAIN;
 	hardware->store(BLOCK_CHI, CHI_REG_HOST_ALIVE, ++alive);

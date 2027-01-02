@@ -47,7 +47,7 @@ def wraps(names):
 
 
 BINARIES = {  # name: (the package's sources, the checkout's, link options, least number of tests)
-    'test_bus': (BACK_END, (*LAYER, MODEL), [], 49),
+    'test_bus': (BACK_END, (*LAYER, MODEL), [], 50),
     'test_kill': (BACK_END, (*LAYER, MODEL, *APP, *STACK), [], 6),
     'test_program': ((*BACK_END, 'milan-bus.c', 'realtime.c'), (*LAYER, MODEL),
                      wraps('mlockall sched_setscheduler sched_getscheduler sched_getparam fopen'), 14),
@@ -113,7 +113,7 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      'test_program', 'ProgramTest.ASignalEndsItBetweenResets'),
     ('a record that is not taken spins', 'bus.c', 'if (line && !served)', 'if (0)', 'test_bus',
      'BusTest.ARecordThatIsNotTakenDoesNotSpin'),
-    ('a loop without an end of work never rests', 'bus.c', 'if (rest_if_busy())', 'if (0)', 'test_bus',
+    ('a loop without an end of work never rests', 'bus.c', 'else if (rest_if_busy())', 'else if (0)', 'test_bus',
      'BusTest.ALoopWithoutAnEndOfWorkRests'),
     ('too many rests for the service step', 'priorities.h', 'BUSY_MOST_US 7500u', 'BUSY_MOST_US 5000u', 'test_bus',
      'BusTest.TenBusyPassesStayInTheServiceStep'),
@@ -129,6 +129,8 @@ FAULTS = (  # what is wrong, file, its text, the planted text, binary, the case 
      'BusTest.AFrameTakenOrSentCountsAsServed'),
     ('a frame sent does not count as served', 'bus.c', ' || in_channel == MBX_CH_REG_TX_HEAD', '', 'test_bus',
      'BusTest.AFrameTakenOrSentCountsAsServed'),
+    ('the log of the start counts as busy', 'bus.c', '	rests_counted = false;\n', '	rests_counted = true; rest_begin(port);\n', 'test_bus',
+     'BusTest.ASlowConsoleAtTheStartCostsNoRest'),
     ('a forgotten pass goes on', 'bus.c', 'if (!passed)', 'if (0)', 'test_bus', 'BusDeathTest.AWaitWithoutAPassIsRefused'),
     ('a device that does not answer is taken for a wake', 'bus.c', 'end == IRQ_BROKEN', '0', 'test_bus',
      'BusDeathTest.ABrokenDeviceEndsTheProgram'),
