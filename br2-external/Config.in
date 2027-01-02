@@ -1,1 +1,2 @@
 source "$BR2_EXTERNAL_FPGA_PS_TOOLS_PATH/package/milan-window/Config.in"
+source "$BR2_EXTERNAL_FPGA_PS_TOOLS_PATH/package/milan-bus/Config.in"
