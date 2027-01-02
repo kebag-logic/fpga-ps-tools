@@ -20,6 +20,7 @@
 /* FIXED: this value. SAME: any value, but always the same one. SHOWN: may
  * change, the changes are counted. CLOCK: counts milliseconds. */
 enum kind { FIXED, SAME, SHOWN, CLOCK };
+enum { CHI_ID, CHI_HOST, BUILD_LO, BUILD_HI, CSR_ID, VERSION, RST_EPOCH, MAC_STATUS, NOW_MS, REGS };
 
 static const struct {
 	int map;
@@ -27,18 +28,17 @@ static const struct {
 	const char *name;
 	enum kind kind;
 	uint32_t value;
-} regs[] = {
-	{ CHI, 0x000, "CHI_ID", FIXED, 0x43480200 },
-	{ CHI, 0x004, "CHI_HOST", FIXED, 0x00006411 },
-	{ CHI, 0x010, "CHI_BUILD_LO", SAME, 0 },
-	{ CHI, 0x014, "CHI_BUILD_HI", SAME, 0 },
-	{ CSR, 0x000, "CSR_ID", FIXED, 0x4d494c4e },
-	{ CSR, 0x004, "VERSION", SAME, 0 },
-	{ CSR, 0x720, "RST_EPOCH", SAME, 0 },
-	{ CSR, 0x110, "MAC_STATUS", SHOWN, 0 },
-	{ MBX, 0x010, "NOW_MS", CLOCK, 0 },
+} regs[REGS] = {
+	[CHI_ID] = { CHI, 0x000, "CHI_ID", FIXED, 0x43480200 },
+	[CHI_HOST] = { CHI, 0x004, "CHI_HOST", FIXED, 0x00006411 },
+	[BUILD_LO] = { CHI, 0x010, "CHI_BUILD_LO", SAME, 0 },
+	[BUILD_HI] = { CHI, 0x014, "CHI_BUILD_HI", SAME, 0 },
+	[CSR_ID] = { CSR, 0x000, "CSR_ID", FIXED, 0x4d494c4e },
+	[VERSION] = { CSR, 0x004, "VERSION", SAME, 0 },
+	[RST_EPOCH] = { CSR, 0x720, "RST_EPOCH", SAME, 0 },
+	[MAC_STATUS] = { CSR, 0x110, "MAC_STATUS", SHOWN, 0 },
+	[NOW_MS] = { MBX, 0x010, "NOW_MS", CLOCK, 0 },
 };
-#define REGS (sizeof(regs) / sizeof(regs[0]))
 
 static const volatile uint8_t *window[MAPS];
 static uint32_t last[REGS];
@@ -138,25 +138,24 @@ static void first_round(void)
 /* NOW_MS against the ARM's clock, one look each second */
 static void compare_clocks(unsigned long wanted)
 {
-	const unsigned int clock = REGS - 1;
 	double begin, passed, off;
 	uint32_t first, before;
 
-	read_again(clock);
+	read_again(NOW_MS);
 	begin = seconds();
-	first = last[clock];
+	first = last[NOW_MS];
 	for (unsigned long second = 1; second <= wanted; second++) {
-		before = last[clock];
+		before = last[NOW_MS];
 		while (seconds() < begin + second)
 			usleep(1000);
 		for (unsigned int i = 0; i < REGS; i++)
 			read_again(i);
 		passed = seconds() - begin;
-		if (last[clock] == before)
+		if (last[NOW_MS] == before)
 			stop("NOW_MS stands still at %u", before);
 	}
-	off = (uint32_t)(last[clock] - first) - passed * 1000;
-	printf("NOW_MS %u in %.3f s, off by %.1f ms\n", last[clock] - first, passed, off);
+	off = (uint32_t)(last[NOW_MS] - first) - passed * 1000;
+	printf("NOW_MS %u in %.3f s, off by %.1f ms\n", last[NOW_MS] - first, passed, off);
 	if (off < 0)
 		off = -off;
 	if (off > passed + 2) /* 0.1 %, and 2 ms because it counts whole ones */
@@ -205,7 +204,8 @@ int main(int argc, char **argv)
 	open_window();
 
 	first_round();
-	printf("CHI_BUILD 0x%08x%08x%s\n", last[3], last[2], last[3] | last[2] ? "" : ": the fabric does not say which build it is");
+	printf("CHI_BUILD 0x%08x%08x%s\n", last[BUILD_HI], last[BUILD_LO],
+	       last[BUILD_HI] | last[BUILD_LO] ? "" : ": the fabric does not say which build it is");
 	printf("fabric file that U-Boot loaded: crc32 %08x, %u bytes\n", loaded.crc32, loaded.size);
 	printf("CHI_BUILD and this file are not bound to each other: nothing here proves that the running fabric is this file\n");
 

@@ -486,7 +486,7 @@ static int child(int argc, char **argv)
 	return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
-static void judge(const char *when, int code)
+static void tell_state(const char *when, int code)
 {
 	int on = (box_read(0x18) & 1) || m->chi_enable || box_read(0xc);
 
@@ -537,7 +537,7 @@ int main(int argc, char **argv)
 		m->head += 2;
 #endif
 	code = child(n, args);
-	judge("end", code);
+	tell_state("end", code);
 	if (fault("trace", NULL))
 		printf("MODEL loads %d, calls %d\n", m->loads, m->calls);
 	if (fault("trace", NULL))
@@ -548,14 +548,14 @@ int main(int argc, char **argv)
 		char *clean[] = { argv[0], "-r", argv[1], "-c", NULL };
 
 		pass(1000000);		/* a second in which nobody serves */
-		judge("after 1 s", code);
+		tell_state("after 1 s", code);
 		faults = "";
 		code = child(4, clean);
-		judge("cleaned", code);
+		tell_state("cleaned", code);
 		char *again[] = { argv[0], "-r", argv[1], "-n", "2", NULL };
 
 		code = child(5, again);
-		judge("next run", code);
+		tell_state("next run", code);
 	}
 	return 0;
 }

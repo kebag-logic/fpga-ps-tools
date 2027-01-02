@@ -47,6 +47,10 @@ static const char *const types[TYPES] = {
 	"AS_PATH_CHANGED", "AMAP_LIVE_WRITE",
 };
 
+/* What may come: anything that was posted since the load; the datapath's own
+ * records; ticks too */
+enum phase { OLD_RECORDS, TICK_OFF, TICK_ON };
+
 /* What must be there before the first write */
 static const struct {
 	int map;
@@ -156,15 +160,18 @@ static void wait_2ms(void)
 		;
 }
 
-/* W8 to W11: sources off, ring empty. Runs in a signal handler too: nothing
+/* Every put() here is in its list. One that is not would call stop(), and that
+ * comes back here without an end.
+ *
+ * W8 to W11: sources off, ring empty. Runs in a signal handler too: nothing
  * but loads and stores. Running it twice does no harm. */
 static void way_back(void)
 {
 	if (!touched)
 		return;
 	back = 0;
-	left = (look_head() - look(MBX, EVT_TAIL)) & 0xffff;
 	put(MBX, TICK_CTL, 0);
+	left = (look_head() - look(MBX, EVT_TAIL)) & 0xffff;
 	put(CHI, CHI_ENABLE, 0);
 	put(MBX, IRQ_ENABLE, 0);
 	for (int i = 0; i < 20; i++) {
@@ -339,9 +346,8 @@ static int wait_interrupt(int ms, uint32_t *count)
 }
 
 /* The records from tail to head: count them, check their order and the ticks.
- * during: ticks are on, so only ticks and the datapath's own records may come.
  * Returns the number of ticks, *oldest is the first one's time. */
-static unsigned int read_records(uint32_t head, int during, int ticking, uint32_t *oldest)
+static unsigned int read_records(uint32_t head, enum phase phase, uint32_t *oldest)
 {
 	uint32_t words = (head - tail) & 0xffff;
 	unsigned int found = 0;
@@ -357,9 +363,11 @@ static unsigned int read_records(uint32_t head, int during, int ticking, uint32_
 		next_seq = (seq + 1) & 0xffff;
 		know_seq = 1;
 		tally[type < TYPES ? type : 0]++;
-		if (during && type != COUNTERS && type != AVB_INFO && (type != TICK || !ticking))
+		if (phase == OLD_RECORDS)
+			continue;
+		if (type != COUNTERS && type != AVB_INFO && (type != TICK || phase != TICK_ON))
 			stop("record of type %u (%s) in the run", type, types[type < TYPES ? type : 0]);
-		if (during && type == TICK) {
+		if (type == TICK) {
 			uint32_t count = look(MBX, place + 4) & 0xffff, now = look(MBX, place + 12);
 
 			/* Ticks that find no room wait, and come as one record with their number */
@@ -407,7 +415,7 @@ static void empty_ring(void)
 	while (head = look_head(), head != tail || !rounds) {
 		if (rounds++ == 20)
 			stop("the ring does not get empty");
-		read_records(head, 0, 0, &oldest);
+		read_records(head, OLD_RECORDS, &oldest);
 		serve("W2", head);
 		wait_2ms();
 	}
@@ -419,16 +427,17 @@ static void empty_ring(void)
 	printf("ring: empty after %d writes of EVT_TAIL\n", rounds);
 }
 
-/* One interrupt: what it is for, serve it. 1 if it carried a tick */
-static int take_interrupt(uint32_t count, uint32_t base, int ticking, uint32_t *delay)
+/* One interrupt: what it is for, serve it. 1 if it carried a tick. counted is
+ * Linux's count since the start of the run. */
+static int take_interrupt(uint32_t counted, enum phase phase, uint32_t *delay)
 {
 	uint32_t chi = look(CHI, CHI_STATUS), status = look(MBX, IRQ_STATUS);
 	uint32_t head, now, oldest = 0;
 	unsigned int found;
 
 	interrupts++;
-	if (count - base != interrupts)
-		stop("Linux counts %u interrupts, the program %lu", count - base, interrupts);
+	if (counted != interrupts)
+		stop("Linux counts %u interrupts, the program %lu", counted, interrupts);
 	/* The head first: a tick that comes after it waits for the next interrupt,
 	 * so no tick here is younger than this time */
 	head = look_head();
@@ -440,7 +449,7 @@ static int take_interrupt(uint32_t count, uint32_t base, int ticking, uint32_t *
 	/* A full ring holds ticks back, and their time is no longer the tick's */
 	if (((head - tail) & 0xffff) == RING_WORDS)
 		stop("the ring was full: the program was away for 150 ms or more");
-	found = read_records(head, 1, ticking, &oldest);
+	found = read_records(head, phase, &oldest);
 	serve("W6", head);
 	check_low();
 	if (!found)
@@ -458,58 +467,90 @@ static int by_size(const void *one, const void *two)
 	return (a > b) - (a < b);
 }
 
-static void run(unsigned int wanted_ticks)
-{
-	uint32_t before[COUNT(watched)], after[COUNT(watched)], delays[MAX], count = 0, base, n0, n1, delay, first;
-	unsigned long linux_before, linux_after;
-	unsigned int done = 0;
+/* What is compared before and after the run */
+struct state {
+	uint32_t registers[COUNT(watched)];
+	uint32_t uio;		/* /dev/uio0's count of interrupt 61 */
+	unsigned long kernel;	/* the one in /proc/interrupts */
+};
 
-	show_watched("before", before);
-	base = number("event", 0);
-	linux_before = linux_count();
-	printf("before interrupts: uio %u, /proc/interrupts %lu\n", base, linux_before);
+static struct state read_state(const char *when)
+{
+	struct state now;
+
+	show_watched(when, now.registers);
+	now.uio = number("event", 0);
+	now.kernel = linux_count();
+	return now;
+}
+
+/* What the ticks of a run were */
+struct ticks {
+	unsigned int done;	/* interrupts that carried a tick */
+	uint32_t from, earliest, latest;	/* NOW_MS when the tick went on: by the first tick, and as read around W5 */
+	uint32_t delays[MAX];
+};
+
+/* W1 to W5 */
+static void switch_on(uint32_t base, struct ticks *ticks)
+{
+	uint32_t uio, delay;
 
 	if (loud)
 		printf("W1 /dev/uio0 = 1\n");
 	arm();
-	if (wait_interrupt(100, &count))
+	if (wait_interrupt(100, &uio))
 		stop("interrupt 61 came before any source was on");
 	empty_ring();
 	set("W3", MBX, IRQ_ENABLE, "IRQ_ENABLE", EVT_BIT);
 	set("W4", CHI, CHI_ENABLE, "CHI_IRQ_ENABLE", 1);
 	/* The datapath may post a record of its own in this short time */
-	while (wait_interrupt(0, &count)) {
+	while (wait_interrupt(0, &uio)) {
 		if (interrupts == 10)
 			stop("10 interrupts before the tick is on");
-		take_interrupt(count, base, 0, &delay);
+		take_interrupt(uio - base, TICK_OFF, &delay);
 		arm();
 	}
 	say("W5", MBX, TICK_CTL, "TICK_CTL", 1);
-	n0 = look(MBX, NOW_MS);
+	ticks->earliest = look(MBX, NOW_MS);
 	put(MBX, TICK_CTL, 1);
 	if (look(MBX, TICK_CTL) != 1)
 		stop("TICK_CTL does not read 1 after the write");
-	n1 = look(MBX, NOW_MS);
-	first = n0;
-	while (done < wanted_ticks) {
-		if (!wait_interrupt(1000, &count))
+	ticks->latest = look(MBX, NOW_MS);
+}
+
+/* W6 and W7, until as many interrupts as wanted have carried a tick */
+static void take_ticks(unsigned int wanted_ticks, uint32_t base, struct ticks *ticks)
+{
+	uint32_t uio, delay;
+
+	for (;;) {
+		if (!wait_interrupt(1000, &uio))
 			stop("no interrupt in 1 s after %lu, EVT_HEAD 0x%04x EVT_TAIL 0x%04x CHI_IRQ_STATUS 0x%08x",
 			     interrupts, look(MBX, EVT_HEAD), tail, look(CHI, CHI_STATUS));
 		if (interrupts == 2 * wanted_ticks + 20)
-			stop("%lu interrupts for %u ticks", interrupts, done);
-		if (take_interrupt(count, base, 1, &delay)) {
-			if (!done) {
-				first = tick_ms - tick_sum * TICK_MS;
-				if (first - n0 > n1 - n0)
-					stop("the first tick says that ticks began at %u ms, not %u to %u", first, n0, n1);
+			stop("%lu interrupts for %u ticks", interrupts, ticks->done);
+		if (take_interrupt(uio - base, TICK_ON, &delay)) {
+			if (!ticks->done) {
+				ticks->from = tick_ms - tick_sum * TICK_MS;
+				if (ticks->from - ticks->earliest > ticks->latest - ticks->earliest)
+					stop("the first tick says that ticks began at %u ms, not %u to %u", ticks->from,
+					     ticks->earliest, ticks->latest);
 			}
-			delays[done++] = delay;
+			ticks->delays[ticks->done++] = delay;
 		}
 		if (loud)
-			printf("interrupt %lu, tick %u of %u at %u ms\n", interrupts, done, wanted_ticks, tick_ms);
-		if (done < wanted_ticks)
-			arm();	/* W7 */
+			printf("interrupt %lu, tick %u of %u at %u ms\n", interrupts, ticks->done, wanted_ticks, tick_ms);
+		if (ticks->done == wanted_ticks)
+			return;
+		arm();	/* W7 */
 	}
+}
+
+/* W8 to W11, then a last second with interrupt 61 armed */
+static void switch_off(void)
+{
+	uint32_t uio;
 
 	if (loud) {
 		printf("W8 to W11: TICK_CTL, CHI_IRQ_ENABLE, IRQ_ENABLE = 0, EVT_TAIL = EVT_HEAD\n");
@@ -520,25 +561,49 @@ static void run(unsigned int wanted_ticks)
 	if (!back)
 		stop("the way back does not read back as right");
 	arm();
-	if (wait_interrupt(1000, &count))
+	if (wait_interrupt(1000, &uio))
 		stop("interrupt 61 came after the sources were off");
-	linux_after = linux_count();
-	show_watched("after", after);
+}
+
+/* Only prints */
+static void report(const struct state *before, const struct state *after, struct ticks *ticks)
+{
+	uint32_t *delays = ticks->delays;
 
 	printf("records: %lu TICK, %lu COUNTERS_CHANGED, %lu AVB_INFO_CHANGED\n", tally[TICK], tally[COUNTERS], tally[AVB_INFO]);
-	printf("interrupts: program %lu, uio %lu, /proc/interrupts %lu; %u with a tick, %lu without\n", interrupts,
-	       number("event", 0) - base, linux_after - linux_before, done, interrupts - done);
-	printf("ticks: COUNT together %lu, NOW_MS from %u to %u is %u ms\n", tick_sum, first, tick_ms, tick_ms - first);
-	qsort(delays, done, sizeof(delays[0]), by_size);
+	printf("interrupts: program %lu, uio %u, /proc/interrupts %lu; %u with a tick, %lu without\n", interrupts,
+	       after->uio - before->uio, after->kernel - before->kernel, ticks->done, interrupts - ticks->done);
+	printf("ticks: COUNT together %lu, NOW_MS from %u to %u is %u ms\n", tick_sum, ticks->from, tick_ms, tick_ms - ticks->from);
+	qsort(delays, ticks->done, sizeof(delays[0]), by_size);
 	printf("LOOK delay from tick to program in ms, steps of 1: smallest %u, median %u, largest %u\n", delays[0],
-	       delays[done / 2], delays[done - 1]);
-	if (number("event", 0) - base != interrupts || linux_after - linux_before != interrupts)
+	       delays[ticks->done / 2], delays[ticks->done - 1]);
+}
+
+/* Only judges what the run has not judged on its way */
+static void judge(const struct state *before, const struct state *after)
+{
+	if (after->uio - before->uio != interrupts || after->kernel - before->kernel != interrupts)
 		stop("the counts of interrupts differ");
 	if (tally[TICK] != tick_sum)
 		stop("%lu ticks came in %lu records: the ring was full", tick_sum, tally[TICK]);
 	for (unsigned int i = 0; i < COUNT(watched); i++)
-		if (after[i] != before[i] && watched[i].offset != MISMATCH)
-			stop("%s changed, 0x%08x to 0x%08x", watched[i].name, before[i], after[i]);
+		if (after->registers[i] != before->registers[i] && watched[i].offset != MISMATCH)
+			stop("%s changed, 0x%08x to 0x%08x", watched[i].name, before->registers[i], after->registers[i]);
+}
+
+static void run(unsigned int wanted_ticks)
+{
+	struct state before, after;
+	struct ticks ticks = { 0 };
+
+	before = read_state("before");
+	printf("before interrupts: uio %u, /proc/interrupts %lu\n", before.uio, before.kernel);
+	switch_on(before.uio, &ticks);
+	take_ticks(wanted_ticks, before.uio, &ticks);
+	switch_off();
+	after = read_state("after");
+	report(&before, &after, &ticks);
+	judge(&before, &after);
 }
 
 #define USAGE "usage: milan-irq (-n 1..100 | -c)"
